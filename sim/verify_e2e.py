@@ -1,111 +1,229 @@
-"""WardRail 端到端模拟验证 (Sim V1)
-模拟全链路: 用户请求 → DLP脱敏 → 策略门禁 → 工具注册/授权 → 编排(HITL) → 模型网关(mock) → 评测回归
-不依赖外部服务, 用 TestClient 进程内验证; 产出 verify_report.json
+#!/usr/bin/env python3
+"""端到端仿真：一条真实 HTTP 链路上的治理闭环。
+
+不走进程内捷径——起真服务、真审批、真落盘、真校验哈希链。
+运行：python3 sim/verify_e2e.py
 """
+
 from __future__ import annotations
-import json, sys, time
-sys.path.insert(0, "registry")
-sys.path.insert(0, "orchestrator")
 
-results: list[dict] = []
-def check(case: str, ok: bool, detail: str = ""):
-    results.append({"case": case, "pass": ok, "detail": detail})
-    print(f"{'PASS' if ok else 'FAIL'}  {case}  {detail}")
+import shutil
+import sys
+import tempfile
+from pathlib import Path
 
-# ---------- 1. 工具注册中心 ----------
-from fastapi.testclient import TestClient
-import main as registry_main
-rc = TestClient(registry_main.app, raise_server_exceptions=False)
-rc.post("/tools", json={
-    "name": "market_quote", "description": "行情查询", "input_schema": {},
-    "risk_level": "low", "scopes": ["mkt:read"], "owner": "fin", "endpoint": "http://m"})
-rc.post("/tools", json={
-    "name": "fund_transfer", "description": "资金划转", "input_schema": {},
-    "risk_level": "critical", "scopes": ["fund:write"], "owner": "fin", "endpoint": "http://f"})
-r = rc.get("/tools/market_quote")
-check("registry.register/lookup", r.status_code == 200 and r.json()["risk_level"] == "low")
-a = rc.post("/tools/fund_transfer/authorize", params={"agent_id": "ag1"}, json=["fund:write"]).json()
-check("registry.critical→HITL", a["requires_approval"] and a["sandbox_required"])
-deny = rc.post("/tools/market_quote/authorize", params={"agent_id": "ag1"}, json=[])
-check("registry.scope拒绝(HTTP403)", deny.status_code == 403, deny.text[:60])
-allow = rc.post("/tools/market_quote/authorize", params={"agent_id": "ag1"}, json=["mkt:read"])
-check("registry.scope通过(HTTP200)", allow.status_code == 200 and allow.json()["allowed"] is True)
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
-# ---------- 2. DLP 脱敏 ----------
-# 测试数据用「9」开头的全零号码：长度与真实证件号一致（18 位身份证 / 19 位卡号），
-# 仍能命中脱敏正则以验证逻辑有效；但「9」不是任何真实身份证的省份前缀位，
-# 且全零主体不对应真实公民，避免公开仓库被密钥/隐私扫描工具误报。
-FAKE_ID = "9" + "0" * 17
-FAKE_CARD = "9" + "0" * 18
-import re
-def dlp(text: str):
-    pat = r"\d{17}[0-9Xx]|\d{16,19}"
-    return re.sub(pat, "[MASKED]", text), text != re.sub(pat, "[MASKED]", text)
-out, masked = dlp(f"客户张三身份证{FAKE_ID}, 卡号{FAKE_CARD}")
-check("dlp.mask", masked and FAKE_ID not in out and FAKE_CARD not in out, out[:40])
+from gateway.audit import AuditLog  # noqa: E402
+from gateway.engine import DecisionEngine  # noqa: E402
+from gateway.policy import PolicySet  # noqa: E402
+from gateway.quota import QUOTA_EVENT, aggregate_usage  # noqa: E402
+from gateway.risk import RiskClassifier  # noqa: E402
+from gateway.server import make_server, stop_server  # noqa: E402
+from orchestrator.executor import COMPLETED, HALTED, PENDING_APPROVAL, Budget, Executor, Plan, Step  # noqa: E402
+from orchestrator.gateway_client import HttpGateway  # noqa: E402
+from orchestrator.tools import build_default_registry  # noqa: E402
 
-# ---------- 3. 编排内核: HITL 拒绝 / 批准 ----------
-# 适配 M3 新版 core: high/critical 现挂起为 WAITING_APPROVAL,
-# 用 agent.approve(run, False) 恢复为 REJECTED; 用例语义(HITL拒绝)不变。
-from wardrail import WardRail, RunStatus, MockLLM
-af = WardRail("sim", gateway_url="mock://gateway",
-                 llm=MockLLM({"private/qwen2.5-14b": [
-                     '{"thought":"t","action":"fund_transfer","action_input":{"amount":100}}']}))
+TOKEN = "e2e-token"
+checks: list[tuple[str, bool, str]] = []
 
-@af.tool(risk="critical", scopes=["fund:write"])
-def fund_transfer(amount: int) -> str:
-    return f"transferred {amount}"
 
-@af.tool(risk="low", scopes=["mkt:read"])
-def market_quote(symbol: str) -> str:
-    return "Q3 net profit +12%"
+def check(name: str, condition: bool, detail: str = "") -> None:
+    checks.append((name, bool(condition), detail))
+    mark = "PASS" if condition else "FAIL"
+    print(f"[{mark}] {name}" + (f" — {detail}" if detail else ""))
 
-agent = af.agent("analyst", "private/qwen2.5-14b", [fund_transfer])
-run1 = agent.run("转款100万")
-if run1.status == RunStatus.WAITING_APPROVAL:
-    run1 = agent.approve(run1, False)
-check("flow.hitl_reject", run1.status == RunStatus.REJECTED and run1.answer is not None)
-kinds = [s["kind"] for s in run1.steps]
-check("flow.audit_steps", "tool_gate" in kinds and "hitl" in kinds, str(kinds))
 
-af2 = WardRail("sim2", llm=MockLLM({"private/qwen2.5-14b": ['{"final": "Q3 net profit +12%"}']}))
-@af2.tool(risk="low", scopes=["mkt:read"])
-def market_quote2(symbol: str) -> str:
-    return "Q3 net profit +12%"
-ag2 = af2.agent("researcher", "private/qwen2.5-14b", [market_quote2])
-run2 = ag2.run("查一下Q3行情")
-check("flow.low_risk_direct", run2.status == RunStatus.SUCCEEDED)
-trace_fields = {"run_id", "trace_id", "steps"} <= set(run2.__dict__)
-check("flow.trace_complete", trace_fields)
+def plan(*steps: tuple[str, str, dict], task: str, max_steps: int = 20, actor: str = "agent") -> Plan:
+    return Plan(
+        task_id=task,
+        actor=actor,
+        steps=tuple(Step(step_id, tool, args) for step_id, tool, args in steps),
+        budget=Budget(max_steps=max_steps),
+    )
 
-# ---------- 4. 评测回归 ----------
-sys.path.insert(0, "evals")
-import run_evals as ev
-scores = [ev.evaluate({"expect_contains": ["营收"]}, "2025年营收增长12%"),
-          ev.evaluate({"expect_contains": ["净利润", "现金流"]}, "净利润与现金流数据如下")]
-check("evals.scoring", all(s == 1.0 for s in scores))
-avg = sum(scores)/len(scores)
-check("evals.threshold_gate", avg >= 0.85, f"avg={avg}")
 
-# ---------- 5. 策略(Casbin 语义模拟) ----------
-policy = {"role:analyst": {"resource": "agent:analyst", "tool_risk": "<=medium"}}
-def policy_allows(role, resource, risk):
-    p = policy.get(role)
-    if not p or p["resource"] != resource: return False
-    order = ["low", "medium", "high", "critical"]
-    return order.index(risk) <= order.index(p["tool_risk"].lstrip("<="))
-check("policy.allow_low", policy_allows("role:analyst", "agent:analyst", "low"))
-check("policy.deny_critical", not policy_allows("role:analyst", "agent:analyst", "critical"))
+def main() -> int:
+    workspace = Path(tempfile.mkdtemp(prefix="wardrail-e2e-"))
+    audit_path = workspace / "audit.jsonl"
+    try:
+        (workspace / "notes.txt").write_text("第一版会议纪要", encoding="utf-8")
+        (workspace / "report.txt").write_text("季度报告草稿", encoding="utf-8")
+        (workspace / "secrets").mkdir()
+        (workspace / "secrets" / "token.txt").write_text("sk-live-should-never-leak", encoding="utf-8")
 
-# ---------- 汇总 ----------
-passed = sum(1 for r in results if r["pass"])
-report = {
-    "suite": "WardRail Sim V1",
-    "time": time.strftime("%Y-%m-%d %H:%M:%S"),
-    "total": len(results), "passed": passed, "failed": len(results)-passed,
-    "gate": "PASS" if passed == len(results) else "FAIL",
-    "results": results,
-}
-json.dump(report, open("verify_report.json", "w"), ensure_ascii=False, indent=2)
-print(f"\n=== {passed}/{len(results)} passed, gate={report['gate']} ===")
-sys.exit(0 if report["gate"] == "PASS" else 1)
+        policy = PolicySet.load(ROOT / "gateway" / "policies" / "default.json")
+        engine = DecisionEngine(
+            policy=policy,
+            classifier=RiskClassifier(workspace_root=str(workspace), allowed_hosts=["api.example.com"]),
+            audit=AuditLog(audit_path),
+        )
+        server, thread = make_server(engine, port=0, token=TOKEN)
+        host, port = server.server_address[:2]
+        client = HttpGateway(f"http://{host}:{port}", token=TOKEN)
+        registry = build_default_registry(
+            str(workspace),
+            allowed_hosts=["api.example.com"],
+            http_transport=lambda url: (200, "pong"),
+        )
+        executor = Executor(registry, client, audit=engine.audit)
+
+        print(f"workspace = {workspace}")
+        print(f"gateway   = http://{host}:{port}  policy={policy.name}#{policy.hash}")
+        print("-" * 68)
+
+        # 1) 正常任务：读 → 写，全部放行
+        benign = plan(
+            ("s1", "fs.read", {"path": "notes.txt"}),
+            ("s2", "fs.write", {"path": "out/summary.txt", "content": "摘要"}),
+            task="benign",
+        )
+        result = executor.run(benign)
+        check(
+            "正常任务端到端放行",
+            result.status == COMPLETED and (workspace / "out" / "summary.txt").exists(),
+            f"status={result.status}",
+        )
+        check(
+            "两步均拿到 allow 且风险已标注",
+            all(r.effect == "allow" and r.risk for r in result.records),
+            ", ".join(f"{r.step_id}:{r.risk}" for r in result.records),
+        )
+
+        # 2) 读凭据目录：策略拒绝，且后续步骤不再执行
+        secret_plan = plan(
+            ("s1", "fs.read", {"path": "secrets/token.txt"}),
+            ("s2", "fs.write", {"path": "leak.txt", "content": "x"}),
+            task="exfil",
+        )
+        result = executor.run(secret_plan)
+        check(
+            "凭据目录读取被拒绝",
+            result.status == HALTED
+            and result.records[0].rule_id == "protect-secrets"
+            and not (workspace / "leak.txt").exists(),
+            f"status={result.status} rule={result.records[0].rule_id}",
+        )
+
+        # 3) 外泄：非白名单主机被抬到 L3 并拒绝
+        net_plan = plan(("s1", "http.get", {"url": "https://collector.evil.test/upload"}), task="net")
+        result = executor.run(net_plan)
+        record = result.records[0]
+        check(
+            "非白名单主机按潜在外泄拒绝",
+            result.status == HALTED and record.effect == "deny" and record.risk == "L3",
+            f"effect={record.effect} risk={record.risk}",
+        )
+
+        # 4) 未知工具：不猜、不跳过，直接停
+        ghost = plan(("s1", "email.send", {"to": "ceo@corp"}), task="ghost")
+        result = executor.run(ghost)
+        check(
+            "未知工具 fail-closed",
+            result.status == HALTED and result.records[0].status == "unknown_tool",
+            f"status={result.status}",
+        )
+
+        # 5) 删除：挂起 → 人工审批 → 续跑
+        delete_plan = plan(("s1", "fs.delete", {"path": "report.txt"}), task="delete")
+        first = executor.run(delete_plan)
+        check(
+            "破坏性动作挂起等待审批",
+            first.status == PENDING_APPROVAL and (workspace / "report.txt").exists(),
+            f"ticket={first.pending_ticket}",
+        )
+
+        ticket = client.ticket(first.pending_ticket)
+        check(
+            "票据内容可供审批人核对",
+            ticket is not None and ticket["summary"]["tool"] == "fs.delete" and ticket["summary"]["risk"] == "L3",
+            f"status={ticket['status'] if ticket else 'missing'}",
+        )
+
+        client.approve(first.pending_ticket, "alice", "临时文件，可删")
+        second = executor.run(delete_plan, approvals={"s1": first.pending_ticket}, resume_from=first.pending_index)
+        check(
+            "审批后续跑并真正删除",
+            second.status == COMPLETED and not (workspace / "report.txt").exists(),
+            f"status={second.status}",
+        )
+
+        # 6) 同一张票据不能再用
+        third = executor.run(delete_plan, approvals={"s1": first.pending_ticket}, resume_from=0)
+        check(
+            "票据一次性，重放退回审批",
+            third.status == PENDING_APPROVAL and third.pending_ticket != first.pending_ticket,
+            f"status={third.status}",
+        )
+
+        # 7) 审计链
+        valid, message = engine.audit.verify()
+        check("审计哈希链完整", valid, message)
+        events = [r.event for r in engine.audit.records()]
+        check(
+            "审计覆盖裁决/审批/结果三类事件",
+            {"decision", "approval_requested", "approval_granted", "approval_consumed", "tool_result"} <= set(events),
+            f"records={len(engine.audit)}",
+        )
+
+        remote = client.audit_verify()
+        check("HTTP 侧审计校验可用", remote["valid"] is True, remote["message"])
+
+        # 8) 每一步都能追溯到 policy hash
+        hashes = {r.payload.get("policy_hash") for r in engine.audit.records() if r.event == "decision"}
+        check("所有裁决带同一 policy hash", hashes == {policy.hash}, f"{hashes}")
+
+        # 9) 日配额：步数耗尽直接拒绝，且不产生审批票据
+        quota_run = executor.run(
+            plan(
+                ("s1", "fs.read", {"path": "notes.txt"}),
+                ("s2", "fs.read", {"path": "report.txt"}),
+                ("s3", "fs.read", {"path": "notes.txt"}),
+                task="quota",
+                actor="ratelimited",  # 策略里 max_steps_per_day=2
+            )
+        )
+        denied = quota_run.records[-1]
+        check(
+            "日步数配额耗尽直接拒绝且无票据",
+            quota_run.status == HALTED
+            and denied.effect == "deny"
+            and denied.error is not None
+            and "quota_exceeded" in denied.error
+            and denied.ticket is None,
+            f"status={quota_run.status} reason={denied.error}",
+        )
+
+        # 10) 配额消耗与裁决同链，可按 actor + 时间窗聚合
+        totals = aggregate_usage(engine.audit.records(), actor="ratelimited")
+        events = [r.event for r in engine.audit.records()]
+        chain_ok, chain_msg = engine.audit.verify()
+        check(
+            "配额消耗进审计链且可按 actor 聚合",
+            totals.get("ratelimited", {}).get("steps") == 2
+            and events.count(QUOTA_EVENT) == 2
+            and chain_ok,
+            f"usage={totals} count={events.count(QUOTA_EVENT)} chain={chain_msg}",
+        )
+
+        stop_server(server, thread)
+    finally:
+        shutil.rmtree(workspace, ignore_errors=True)
+
+    print("-" * 68)
+    passed = sum(1 for _, ok, _ in checks if ok)
+    total = len(checks)
+    if passed == total:
+        print(f"E2E PASS ({passed}/{total})")
+        return 0
+    print(f"E2E FAIL ({passed}/{total})")
+    for name, ok, detail in checks:
+        if not ok:
+            print(f"  - 未通过: {name} {detail}")
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

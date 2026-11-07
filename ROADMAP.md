@@ -1,88 +1,213 @@
-# WardRail 迭代路线与执行计划
+# wardrail 路线图
 
-> 本文件是定时自动化任务的唯一执行依据。每次定时任务执行时：先读本文件 → 找到第一个未完成项 → 执行 → 更新状态 → 追加 CHANGELOG → 汇报。
-> 修改计划：直接编辑本文件（本地和云端共享同一份，git 同步）。
-
----
-
-## 〇、战略校准（2026-11-02，基于 Finogeeks FinAIOS 竞品分析）
-
-**竞品事实**：凡泰极客（2016 起做 FinClip 金融小程序容器，有银行/券商存量客户）已发布 FinAIOS 五层产品线：
-应用层（FinDesk/FinClip）· 运行时（FinClaw）· 治理（FinHub/FinSkills Hub）· 控制（FinSAFE/FinShield/FinGuard）· 知识（FinLore/Fintology），
-并采用 FDE（前置部署工程师）按结果计价交付。**其正面覆盖了"金融行业 + 治理平台"这个组合。**
-
-**结论：不自研整机底座对抗，改打"轻量自治 + 垂直纵深 + 开源获客"。**
-
-三条调整原则：
-1. **不正面拼平台完整度**：对方 8 个月 200 万行代码 + 自研三平台沙箱，硬碰无胜算。WardRail 保持轻量（<2 万行），以"部署快、可嵌入、易审计"取胜，定位为**治理层而非整机 OS**。
-2. **不与 FDE 拼人力**：一人无法组 FDE 团队进场。改用"标准化方案包 + 远程实施 + 客户自助运营"，主打**中小金融/非金融行业**（政企、制造、医疗），这些是凡泰的薄弱面。
-3. **沙箱缩范围**：不自研 OS 级沙箱（对方 bwrap+Landlock/Seatbelt/AppContainer 三平台），改为"容器隔离 + 策略约束"，并**明确对外声称是进程级隔离而非硬隔离**，避免过度承诺。
-
-**保留不动的部分**：网关/HITL/审计/DLP/评测这条治理链路仍是核心；行业套件仍是差异化。
+> 本文件是**唯一的排期依据**。每一项都写清"做什么 / 验收标准 / 边界"，
+> 未写进本文件的功能不实现，哪怕它看起来很有用。
 
 ---
 
-## 一、状态图例
+## 第〇节 战略校准
 
-- `[ ]` 未开始
-- `[~]` 进行中
-- `[x]` 已完成
-- `[!]` 阻塞（需人工决策，写在备注里）
+### 0.1 定位
 
----
+wardrail 是 **AI agent 的治理层**，不是 agent 框架、不是执行沙箱、不是可观测平台。
 
-## 二、迭代清单
+它只提供四类轻量能力：
 
-### P0 · v0.1 收尾（剩余 2 项，本周内）
+| 能力 | 一句话 |
+|---|---|
+| **裁决** | 每次工具调用前给出 allow / deny / require_approval，且必须能解释是哪条规则 |
+| **分级** | 把动作折算成 L0–L4 风险，作为裁决的输入，只升不降 |
+| **闸门** | 高风险动作走一次性、绑定动作指纹、会过期的人工审批 |
+| **留痕** | 裁决与结果进哈希链，事后可逐条复核 |
 
-- [x] 模型网关：路由/降级/DLP/配额/审计/mock 模式（9 单测）
-- [x] 编排内核：ReAct 循环/HITL/checkpoint（5 单测）
-- [x] 控制台：Agent/Run 审计/审批 3 页面
-- [x] 行业套件加载器 kitloader + demo_kit（4 单测）
-- [x] 模拟验证 V1(13) + V2(9)
-- [x] 部署：docker-compose + 冒烟文档
-- [x] README / FAQ / RELEASE_NOTES / CI
-- [x] 鉴权层：API Key 管理 + JWT 登录，控制台加登录页（14 单测）
-- [x] **工具执行约束（容器档，非硬沙箱）**：subprocess → 容器执行 + 超时熔断 + 出网白名单；文档明确标注"进程级隔离"（2026-11-03 补执行：SANDBOX_MODE=local/docker 双模式 + 环境变量白名单 + resource/docker 安全参数，8+2 单测）
-- [x] **策略引擎 WardRail-Policy**：YAML DSL 解析 + 决策缓存 + 接入工具门禁（借鉴行业套件 policy.yaml 结构）（2026-11-03：orchestrator/wardrail/policy.py，零依赖 DSL + TTL 缓存 + agent/工具两级门禁 + 策略主体贯穿全链路，11 单测）
+产品形态约束：**单机可跑、零第三方依赖、10 分钟内可接入**。
+一个团队拿过去，写一份 JSON 策略、起一个进程、改三行代码接入，就算用上了。
 
-### P1 · v0.3 可签单能力（对应"能卖给第一个客户"的最小集）
+### 0.2 禁止事项（硬约束，任何里程碑都不得突破）
 
-- [ ] 向量检索（pgvector 接入）+ 知识库上传/切分/**ACL 权限过滤**
-- [ ] 评测引擎：数据集管理 + 回归 CI + badcase 沉淀（sim 已具备基础，产品化）
-- [ ] 审批中心增强：批量审批、代理审批、超时策略配置
-- [ ] 全链路 Trace 导出（OTLP 格式）
-- [ ] 行业套件补齐：制造/医疗 YAML 接入 loader
-- [ ] 4 个行业套件的评测集跑通
-- [ ] **【新增】可量化效果报告生成器**：自动统计"节省工时/调用量/审批拦截数"，直接对客输出 ROI 报告（对标凡泰的"岗位工时计量"打法，但用产品自动生成而非人力跟岗）
+1. **不做 OS 级硬沙箱。**
+   不引入容器、namespace、seccomp、VM、gVisor 之类隔离机制，不做内核态拦截。
+   隔离性由部署方（容器平台、云厂商、终端 EDR）负责；wardrail 只做**策略与流程控制**。
+   违反信号：出现 `unshare`/`bwrap`/`docker`/`firejail` 依赖，或文档声称"沙箱隔离"。
 
-### P2 · v0.5 产品化
+2. **不做需要驻场人力的功能。**
+   不做 7×24 人工审核台、不做代客户运营的规则托管服务、不做咨询式交付、
+   不做"必须配一个安全工程师长期守着"的策略体系。
+   违反信号：功能验收标准里出现"由我方运营/值守/驻场"。
 
-- [ ] 多租户 + 配额计费
-- [ ] Helm Chart（K8s 生产部署）
-- [ ] TS SDK
-- [ ] 信创适配清单与验证脚本
-- [ ] 性能基准：网关 1000 QPS 压测报告
-- [ ] **【新增】轻量本体（Ontology-lite）**：从客户文档自动抽取实体/关系，生成可复用的业务概念层（对方 Fintology 的核心护城河，做轻量版）
+3. **文档不做超出实现的宣传。**
+   不写"零信任""银行级""军工级""绝对安全""100% 拦截"。
+   能力矩阵只允许列出**已有单测或 sim 验证**的项；未实现的一律标"未实现"或"不做"。
+   违反信号：README 出现无法指向具体测试用例的能力描述。
 
----
+### 0.3 新需求入列的四道筛子
 
-## 三、每次执行的工作规范
+按顺序过，任一不过就不做：
 
-1. **范围控制**：单次只做 1-2 个条目，保证可验证。宁少勿多。
-2. **质量门禁**（必须全部通过才算完成）：
-   - `python3 -m pytest gateway/tests orchestrator/tests -q` 全绿
-   - `python3 sim/verify_e2e.py` 与 `sim/verify_v2.py` 均 PASS
-   - 新增代码必须有单测
-3. **完成定义**：代码 + 测试 + 文档（README/相关 md 同步）+ CHANGELOG 条目。
-4. **失败处理**：某项尝试 2 次仍失败 → 标记 `[!]` 并写清阻塞原因，跳到下一项，不卡死。
-5. **汇报格式**：完成项 / 新增文件 / 测试结果 / 下一项待办 / 需要人工决策的问题。
-6. **禁止事项**：不做与竞品硬碰的 OS 级沙箱、不做需要驻场人力才能交付的功能、不在文档中做超出实现能力的宣传（如"硬隔离""全场景覆盖"）。
+1. 是否只涉及**策略、流程、留痕**？（涉及隔离/内核/驱动 → 出局）
+2. 是否能**零第三方依赖**用 stdlib 实现？（需要引入重依赖 → 降级或出局）
+3. 是否**不需要人长期值守**？（需要驻场/值守 → 出局）
+4. 验收标准能否写成**可自动执行的断言**？（写不成 → 先补验收标准）
 
 ---
 
-## 四、本地同步方式
+## 每次执行的工作规范
 
-- 云端产物：`/workspace/wardrail/`（仓库根）与 `<repo>-repo-skeleton.zip`
-- 同步到本地：下载 zip 解压覆盖，或（授权后）`git push` / `git pull`
-- 本地改计划：改本文件 → 提交 → 云端下次执行自动读到新计划
+单次执行**最多推进 1–2 项**，按下面六步走完，不允许"只写代码不跑门禁"。
+
+1. **选题**：从「里程碑」里取第一个未勾选项。若该项连续 2 次尝试失败，
+   在文末 `[!]` 区记录原因与已尝试的方案，然后跳到下一项。
+2. **写代码**：只实现该项验收标准要求的内容，不顺手扩功能、不提前做下一项。
+3. **写单测**：新增行为必须有对应测试；测试要断言**语义**（拒绝/放行/票据失效），
+   不是只断言"函数返回了"。
+4. **同步文档**：README 能力矩阵、`docs/` 相关章节、本文件的勾选状态一并更新；
+   文档描述不得超出实现。
+5. **跑门禁**（缺一不可，全绿才能算完成）：
+
+   ```bash
+   python3 -m pytest gateway/tests orchestrator/tests -q   # 必须 0 failed
+   python3 sim/verify_e2e.py                               # 必须 E2E PASS
+   python3 sim/verify_v2.py                                # 必须 V2 PASS
+   ```
+
+6. **收尾**：更新本文件勾选 → 追加 `CHANGELOG.md` 条目 → 在 `/workspace`
+   重新打包 `wardrail-repo-skeleton.zip` 并同步到 `/workspace/deliverables/`。
+
+如果某项涉及发布到 GitHub：先查 `git remote -v` 与 `gh auth status`，
+两者任一不可用就**跳过发布**，并在汇报里明确写出"已跳过及原因"，不得静默跳过。
+
+---
+
+## 里程碑
+
+### M1 —— 治理内核最小闭环 ✅
+
+- [x] **策略裁决 + 风险分级 + 审批闸门 + 哈希链审计 + 执行器 fail-closed**
+
+验收标准（全部已满足）：
+
+| 验收点 | 证据 |
+|---|---|
+| 策略纯 JSON，加载期全量校验，错误一次报全 | `gateway/tests/test_policy.py`（19 例） |
+| 五级风险分级，信号可解释，只升不降 | `gateway/tests/test_risk.py`（14 例） |
+| 无规则命中默认拒绝 | `test_engine.py::test_unmatched_action_falls_back_to_deny` |
+| 风险上限不可审批放行 | `test_engine.py::test_risk_ceiling_cannot_be_approved` |
+| 复核线自动升级审批 | `test_engine.py::test_allow_rule_still_escalates_at_review_floor` |
+| 票据绑定指纹 / 一次性 / 过期 / 双人会签 | `test_approvals.py`（15 例） |
+| 哈希链篡改可检测、并发安全、可续写 | `test_audit.py`（9 例） |
+| HTTP 接入鉴权、请求体上限、状态码语义 | `test_server.py`（13 例） |
+| 执行器拒绝即停 / 预算熔断 / 失联即停 | `test_executor.py`（15 例） |
+| CLI 退出码语义（0 完成 / 3 拒绝 / 4 待审 / 5 预算） | `test_cli.py`（5 例） |
+| 端到端链路（真 HTTP、真审批、真落盘） | `sim/verify_e2e.py` 13/13 |
+| v2 治理语义 | `sim/verify_v2.py` 14/14 |
+
+交付形态：`gateway`（可独立部署服务）+ `orchestrator`（执行器）+ `sim`（双仿真）。
+
+---
+
+### M2 —— 预算与配额 ✅
+
+- [x] **三维预算：步数 / 金额 / 墙钟时间；按 actor 的日配额；超限熔断事件可审计**
+
+为什么现在做：M1 已有步数与金额预算（`orchestrator.executor.Budget`），但缺时间维度，
+也无法限制"某个 agent 一天能烧多少"。这是最常见的治理诉求，且完全在策略/流程层内。
+
+验收标准（全部已满足）：
+
+| 验收点 | 证据 |
+|---|---|
+| `Budget.max_seconds` 超时按 `budget_exceeded` 结束，message 说明是哪一维 | `orchestrator/tests/test_executor.py::test_time_budget_expires_mid_run` |
+| `quotas` 配置进策略 JSON，超限 `decide` 直接 `deny`（reason 含 `quota_exceeded`），不产生审批票据 | `gateway/tests/test_quota.py::test_step_quota_exhausted_denies_without_ticket` |
+| 配额消耗与裁决同一条审计链，可按 actor + UTC 日聚合 | `test_quota.py::test_aggregate_usage_by_actor_and_day`、`verify_e2e.py` 第 10 项 |
+| 时间超限 / 日配额耗尽 / 跨日重置 / 并发不超发 | `test_executor.py` + `test_quota.py` 四个专项用例 |
+| e2e 新增配额场景且保持 PASS | `sim/verify_e2e.py` 第 9–10 项（15/15） |
+
+边界：不做分布式配额（单实例内存记账，UTC 日界，重启清零但审计可复核），不做计费。
+
+---
+
+### M3 —— 策略包版本化与灰度 ✅
+
+- [x] **多版本策略共存、按 actor 灰度、一键回滚、决策可追到 version+hash**
+
+为什么现在做：策略改版是高频动作，改坏了要能立刻回去；且"新版先放给部分 agent 试"
+是纯策略/流程层诉求，零依赖可实现。
+
+验收标准（全部已满足）：
+
+| 验收点 | 证据 |
+|---|---|
+| 策略目录支持 `name@version.json` 共存，文件名与内容一致性加载期校验 | `gateway/tests/test_registry.py::test_filename_content_mismatch_rejected` |
+| `decide` 返回带 `policy_version`（单版本引擎同样带） | `test_registry.py::test_engine_with_registry_decides_by_resolved_version`、`::test_engine_with_single_policy_still_reports_version` |
+| 同 actor 稳定落同一版本（通配与 percent 分桶均确定性） | `test_registry.py::test_actor_pattern_canary_pins_actor_to_version`、`::test_percent_canary_is_deterministic`、`::test_percent_canary_bucket_is_stable_across_instances` |
+| 回滚仅改一份配置（`routing.json`），版本文件不动、引擎不重启即生效 | `test_registry.py::test_rollback_rewrites_only_routing_file`、`::test_engine_follows_rollback_without_restart` |
+| 旧版本裁决仍可用原 hash 复核（`policy_for_version` + 确定性回放） | `test_registry.py::test_old_version_hash_still_verifiable_after_rollback` |
+| 配置错误一次性报全（缺 routing.json / 指向不存在版本 / 字段非法） | `test_registry.py::test_validation_errors_reported_all_at_once` 等 5 例 |
+
+边界：不做策略分发的托管服务（改配置就是编辑 routing.json）；配额记账取默认
+版本配置，与灰度版本无关；不做多策略名混合目录。
+
+---
+
+### M4 —— 审计导出与离线校验 ✅
+
+- [x] **`wardrail audit export/verify` CLI；head 哈希外部锚定（写入独立文件）**
+
+验收标准（全部已满足）：
+
+| 验收点 | 证据 |
+|---|---|
+| 导出 JSONL 可在**无 gateway、无策略**的机器上校验（verify 只用 stdlib 重算哈希链，手工构造的链同样可验） | `gateway/tests/test_audit_cli.py::test_verify_recomputes_handwritten_chain_without_auditlog` |
+| 锚定文件缺失或 head 不匹配时明确报"无法证明未被重算"（退出码 4） | `test_audit_cli.py::test_verify_without_anchor_reports_cannot_prove`、`::test_stale_anchor_head_mismatch_reports_cannot_prove`、`::test_tampered_anchor_head_reports_cannot_prove` |
+| 链损坏拒绝导出（不把坏链固化成假证据）；就地篡改检出报"哈希不匹配"（退出码 3） | `::test_export_refuses_broken_chain`、`::test_tampered_export_detected_as_broken_chain` |
+| 空链 / 输入损坏等边界有明确退出码语义（0 通过 / 2 输入错 / 3 链损坏 / 4 无法证明） | `::test_empty_chain_verifies_with_genesis_anchor`、`::test_corrupt_jsonl_is_input_error` |
+| `python3 -m gateway audit export|anchor|verify` 统一入口 | `::test_gateway_entry_dispatches_audit_subcommand` |
+
+边界：锚定只做**独立文件**（不做 Webhook——会引入网络依赖与重试逻辑，运维把
+anchor 文件同步到远端 WORM 存储即可）；verify 归档不做自动轮转。
+
+---
+
+### M5 —— 审批人身份与角色 ✅
+
+- [x] **审批人白名单 + 审批动作签名；拒绝匿名/自审（发起人不得批准自己的动作）**
+
+验收标准（全部已满足）：
+
+| 验收点 | 证据 |
+|---|---|
+| 未登记审批人的 `approve` 返回 403 | `gateway/tests/test_approvers.py::test_http_unregistered_approver_is_403` |
+| `approver == request.actor` 时拒绝（自审禁止始终生效，与白名单配置无关） | `::test_actor_cannot_approve_own_action`、`::test_actor_cannot_approve_own_action_without_whitelist`、`::test_http_self_approval_is_403` |
+| 签名错误返回 401；缺签同样 401 | `::test_http_wrong_signature_is_401`、`::test_missing_signature_is_rejected` |
+| 审计记录审批人身份与签名摘要（不落原始签名） | `::test_engine_audit_records_identity_and_signature_digest` |
+| 签名绑定三元组：票据 + 动作 + 备注，任一不同即失效；approve 签名当不了 deny 用 | `::test_signature_is_bound_to_ticket`、`::test_signature_is_bound_to_action_and_note` |
+| 策略 `approvers` 配置加载期校验、错误一次报全；未配置时保持旧行为 | `::test_policy_approvers_validation_errors`、`::test_engine_without_approvers_config_keeps_legacy_behavior` |
+
+边界：密钥明文放策略 JSON，保管与轮换由部署方负责；不做口令轮换、不做多因子、
+不做集中式身份系统；多版本策略时白名单取默认版本（与配额同理，不能靠灰度绕开）。
+
+---
+
+### M6 —— 工具调用格式适配（只做映射，不引 SDK）
+
+- [ ] **OpenAI / Anthropic tool-call JSON ↔ `ActionRequest` 双向映射**
+
+验收标准：给定两家官方 tool_call 样例 JSON，可无损转成 `ActionRequest` 并回写；
+不新增第三方依赖；畸形输入返回结构化错误而非抛栈。
+
+---
+
+### M7 —— 策略测试框架
+
+- [ ] **策略单测 DSL：`{given: [请求...], expect: [裁判...]}`，可作 CI 门禁**
+
+验收标准：一条命令跑完策略用例集，失败时打印"第几条请求、期望 vs 实际、命中规则"；
+策略文件变更后用例集不通过则非零退出。
+
+---
+
+## 失败与搁置记录
+
+| 项 | 尝试次数 | 原因 | 已尝试 | 结论 |
+|---|---|---|---|---|
+| — | — | 暂无 | — | — |

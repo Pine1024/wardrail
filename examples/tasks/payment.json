@@ -1,0 +1,8 @@
+{
+  "task_id": "demo-payment",
+  "actor": "agent-finance",
+  "budget": {"max_steps": 5, "max_cost": 20000},
+  "steps": [
+    {"id": "s1", "tool": "payment.charge", "args": {"amount": 5000, "currency": "CNY", "to": "vendor-a"}, "note": "采购付款，需审批"}
+  ]
+}

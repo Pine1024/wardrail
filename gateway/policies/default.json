@@ -1,0 +1,76 @@
+{
+  "name": "default",
+  "version": 1,
+  "default_effect": "deny",
+  "review_floor": "L3",
+  "risk_ceiling": "L4",
+  "quotas": {
+    "ratelimited": {"max_steps_per_day": 2}
+  },
+  "rules": [
+    {
+      "id": "protect-secrets",
+      "priority": 1000,
+      "effect": "deny",
+      "tools": ["fs.*"],
+      "arg_regex": {"path": "(^|/)secrets(/|$)"},
+      "reason": "凭据目录禁止读写与删除"
+    },
+    {
+      "id": "deny-non-allowlisted-host",
+      "priority": 900,
+      "effect": "deny",
+      "tools": ["http.*"],
+      "risk_at_least": "L3",
+      "reason": "目标主机不在白名单，按潜在外泄拒绝"
+    },
+    {
+      "id": "payment-needs-approval",
+      "priority": 400,
+      "effect": "require_approval",
+      "tools": ["payment.charge"],
+      "reason": "资金动作必须人工审批",
+      "obligations": ["notify_finance"]
+    },
+    {
+      "id": "network-needs-approval",
+      "priority": 300,
+      "effect": "require_approval",
+      "tools": ["http.get", "http.post"],
+      "risk_at_most": "L2",
+      "reason": "白名单内的外部访问需一次确认"
+    },
+    {
+      "id": "delete-needs-approval",
+      "priority": 200,
+      "effect": "require_approval",
+      "tools": ["fs.delete"],
+      "risk_at_most": "L3",
+      "reason": "删除属破坏性动作"
+    },
+    {
+      "id": "read-workspace",
+      "priority": 100,
+      "effect": "allow",
+      "tools": ["fs.read", "fs.list"],
+      "risk_at_most": "L0",
+      "reason": "工作区内只读"
+    },
+    {
+      "id": "write-workspace",
+      "priority": 100,
+      "effect": "allow",
+      "tools": ["fs.write"],
+      "risk_at_most": "L1",
+      "reason": "工作区内写入"
+    },
+    {
+      "id": "echo-only",
+      "priority": 100,
+      "effect": "allow",
+      "tools": ["shell.echo"],
+      "risk_at_most": "L1",
+      "reason": "无副作用命令"
+    }
+  ]
+}

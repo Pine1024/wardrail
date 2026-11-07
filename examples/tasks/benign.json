@@ -1,0 +1,9 @@
+{
+  "task_id": "demo-benign",
+  "actor": "agent-demo",
+  "budget": {"max_steps": 10},
+  "steps": [
+    {"id": "s1", "tool": "fs.read", "args": {"path": "notes.txt"}, "note": "读取会议纪要"},
+    {"id": "s2", "tool": "fs.write", "args": {"path": "out/summary.txt", "content": "本周纪要摘要"}, "note": "写摘要"}
+  ]
+}

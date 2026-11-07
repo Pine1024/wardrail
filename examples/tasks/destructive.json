@@ -1,0 +1,9 @@
+{
+  "task_id": "demo-destructive",
+  "actor": "agent-demo",
+  "budget": {"max_steps": 5},
+  "steps": [
+    {"id": "s1", "tool": "fs.list", "args": {"path": "."}},
+    {"id": "s2", "tool": "fs.delete", "args": {"path": "report.txt"}, "note": "删除季度报告，需审批"}
+  ]
+}

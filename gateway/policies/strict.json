@@ -1,0 +1,33 @@
+{
+  "name": "strict",
+  "version": 1,
+  "default_effect": "deny",
+  "review_floor": "L2",
+  "risk_ceiling": "L2",
+  "rules": [
+    {
+      "id": "deny-secrets",
+      "priority": 1000,
+      "effect": "deny",
+      "tools": ["fs.*"],
+      "arg_regex": {"path": "(^|/)secrets(/|$)"},
+      "reason": "凭据目录禁止访问"
+    },
+    {
+      "id": "read-only",
+      "priority": 100,
+      "effect": "allow",
+      "tools": ["fs.read", "fs.list"],
+      "risk_at_most": "L0",
+      "reason": "只读放行"
+    },
+    {
+      "id": "writes-need-approval",
+      "priority": 200,
+      "effect": "require_approval",
+      "tools": ["fs.write"],
+      "risk_at_most": "L1",
+      "reason": "严格模式下写入也需确认"
+    }
+  ]
+}
