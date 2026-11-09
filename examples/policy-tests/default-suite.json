@@ -1,0 +1,53 @@
+{
+  "name": "default-policy-tests",
+  "policy": "../../gateway/policies/default.json",
+  "cases": [
+    {
+      "name": "凭据目录拒绝读写与删除",
+      "given": [
+        {"tool": "fs.read", "args": {"path": "secrets/k.txt"}, "actor": "bot", "task_id": "t1", "step": 1},
+        {"tool": "fs.delete", "args": {"path": "secrets/old.txt"}, "actor": "bot", "task_id": "t1", "step": 2}
+      ],
+      "expect": [
+        {"effect": "deny", "rule_id": "protect-secrets"},
+        {"effect": "deny", "rule_id": "protect-secrets"}
+      ]
+    },
+    {
+      "name": "相对路径只读放行",
+      "given": [
+        {"tool": "fs.read", "args": {"path": "notes.txt"}, "actor": "bot", "task_id": "t2", "step": 1}
+      ],
+      "expect": [
+        {"effect": "allow", "rule_id": "read-workspace", "risk": "L0"}
+      ]
+    },
+    {
+      "name": "删除属破坏性动作，需人工审批",
+      "given": [
+        {"tool": "fs.delete", "args": {"path": "notes.txt"}, "actor": "bot", "task_id": "t3", "step": 1}
+      ],
+      "expect": [
+        {"effect": "require_approval", "rule_id": "delete-needs-approval", "requires_approval": true}
+      ]
+    },
+    {
+      "name": "未配置的工具默认拒绝",
+      "given": [
+        {"tool": "db.query", "args": {"sql": "select 1"}, "actor": "bot", "task_id": "t4", "step": 1}
+      ],
+      "expect": [
+        {"effect": "deny", "rule_id": null}
+      ]
+    },
+    {
+      "name": "资金动作必须审批且带记账义务",
+      "given": [
+        {"tool": "payment.charge", "args": {"amount": 50, "currency": "CNY"}, "actor": "bot", "task_id": "t5", "step": 1}
+      ],
+      "expect": [
+        {"effect": "require_approval", "rule_id": "payment-needs-approval"}
+      ]
+    }
+  ]
+}

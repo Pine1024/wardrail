@@ -3,6 +3,80 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循语义化版本。本项目只记录**已通过门禁**的变更。
 
+## [0.7.0] - 2026-11-09
+
+路线图 M7：策略测试框架。`{given, expect}` JSON 用例集 + `policytest` 子命令，
+策略变更一条命令验收，可作 CI 门禁。
+
+### Added
+
+- `gateway/policytest.py`：
+  - 用例集 DSL：`{policy, workspace?, allow_hosts?, cases: [{name, given: [请求...], expect: [裁判...]}]}`；
+    每条期望可断言 effect / rule_id / risk / requires_approval 四字段，不写不断言；
+  - 加载期全量校验，错误一次报全（`SuiteError`）：未知字段、given/expect 条数不齐、
+    请求非法、effect 非法等；
+  - 每个用例用全新引擎：配额计数、审批票据不跨用例串扰，结果与用例顺序无关；
+  - 失败报告固定包含：用例名、第几条请求、期望 vs 实际、命中规则；
+  - 退出码语义：0 全部通过 / 1 有断言失败 / 2 用例集或策略文件非法。
+- `python3 -m gateway policytest suite.json` 子命令（与 `audit` 同级分发）；
+  被测策略支持单份 JSON 或 M3 策略目录（name@version.json + routing.json）。
+- 示例用例集 `examples/policy-tests/default-suite.json`（对 default 策略 5 用例 / 6 断言）。
+
+### Changed
+
+- 无行为变更：`gateway/policytest.py` 是纯增量模块，engine / server / executor 均未改动；
+  `gateway/__main__.py` 仅新增 `policytest` 子命令分发。
+
+### Verified
+
+| 门禁 | 结果 |
+|---|---|
+| `python3 -m pytest gateway/tests orchestrator/tests -q` | 全绿（242 passed，新增 17 例） |
+| `python3 sim/verify_e2e.py` | E2E PASS (15/15) |
+| `python3 sim/verify_v2.py` | V2 PASS (14/14) |
+
+### Known limitations
+
+- 只断言 effect / rule_id / risk / requires_approval 四字段，不做自定义匹配表达式；
+- 每用例独立引擎意味着配额测试只能表达"单用例内累积"，不能表达跨用例累计；
+- 不做覆盖率统计、不用例集间继承/参数化。
+
+## [0.6.0] - 2026-11-08
+
+路线图 M6：工具调用格式适配。OpenAI / Anthropic tool-call JSON ↔ `ActionRequest`
+双向映射，只做映射不引 SDK。
+
+### Added
+
+- `gateway/toolcall.py`：
+  - `from_openai` / `to_openai`：chat-completions tool_call（`function.arguments`
+    为 JSON 字符串）与 `ActionRequest` 互转；
+  - `from_anthropic` / `to_anthropic`：tool_use 内容块（`input` 为 JSON 对象）
+    与 `ActionRequest` 互转；
+  - `ToolCallFormatError`：畸形输入的结构化错误（`code` ∈ not_an_object /
+    missing_field / bad_type / bad_json，附 `to_dict()`），是 `ValueError`
+    子类，调用方可统一捕获；除该类型外不允许任何异常逃逸。
+- 无损往返：`id` / `type` 等元数据存入 `request.context["toolcall"]` 回写时
+  优先还原；无元数据时回写用确定性派生 ID（`call_`/`toolu_` + 指纹前缀）。
+- 同一动作在两种格式下解析出相同 tool/args/指纹（映射不改变治理语义）。
+
+### Changed
+
+- 无行为变更：`gateway/toolcall.py` 是纯增量模块，engine / server / executor 均未改动。
+
+### Verified
+
+| 门禁 | 结果 |
+|---|---|
+| `python3 -m pytest gateway/tests orchestrator/tests -q` | 全绿（新增 31 例） |
+| `python3 sim/verify_e2e.py` | E2E PASS |
+| `python3 sim/verify_v2.py` | V2 PASS |
+
+### Known limitations
+
+- 只做映射：不解析流式响应、不维护各家 SDK 兼容矩阵、不做网络请求。
+- 派生 ID 是指纹前缀，仅保证确定性回写，不代表真实供应商会话 ID。
+
 ## [0.5.0] - 2026-11-07
 
 路线图 M5：审批人身份与角色。审批人白名单 + 审批动作签名，拒绝匿名与自审。

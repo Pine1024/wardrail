@@ -215,3 +215,63 @@ policies/
    不做集中式身份系统——身份来自部署方，wardrail 只验证"这个人对这张票据
    有没有合法签名"。
 
+
+---
+
+## 10. 策略测试框架（M7）
+
+策略改一处、行为变三处，靠人眼对不住账。把"这条策略应该怎么裁决"
+写成 JSON 用例集，改完策略跑一条命令，行为变了当场报错。
+
+### 10.1 用例集形态
+
+```json
+{
+  "name": "default-policy-tests",
+  "policy": "../../gateway/policies/default.json",
+  "workspace": "/tmp/ws",
+  "allow_hosts": ["api.example.com"],
+  "cases": [
+    {
+      "name": "凭据目录拒绝",
+      "given":  [ {"tool": "fs.read", "args": {"path": "secrets/k.txt"}, "actor": "bot"} ],
+      "expect": [ {"effect": "deny", "rule_id": "protect-secrets"} ]
+    }
+  ]
+}
+```
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `policy` | 是 | 被测策略：单份 JSON 或 M3 策略目录，相对路径相对用例集文件 |
+| `workspace` / `allow_hosts` | 否 | 传给风险分级器，与网关启动参数 `--workspace` / `--allow-host` 同义 |
+| `cases[].given` | 是 | 请求对象数组，形态与 HTTP `/decide` 请求体一致 |
+| `cases[].expect` | 是 | 与 `given` 等长的期望数组，按位置一一对应 |
+
+每条期望可断言四个字段：`effect`（必填）、`rule_id`、`risk`、`requires_approval`。
+不写的字段不断言。
+
+### 10.2 运行
+
+```bash
+python3 -m gateway policytest suite.json
+```
+
+退出码：`0` 全部通过 / `1` 有断言失败 / `2` 用例集或策略文件非法。
+
+失败输出固定包含：用例名、第几条请求、期望 vs 实际、命中规则。例如：
+
+```
+FAIL 用例「凭据目录拒绝」第 1 条请求 (tool=fs.read)
+    期望: effect=allow, rule_id=read-workspace
+    实际: effect=deny, rule_id=protect-secrets, risk=L0
+    命中规则: protect-secrets（凭据目录禁止读写与删除）
+```
+
+### 10.3 语义与边界
+
+1. **每个用例用全新引擎**：配额计数、审批票据不跨用例串扰，结果与用例顺序无关；
+   同一用例内多步请求按顺序裁决（配额在同用例内会累积）。
+2. **加载期全量校验，错误一次报全**：字段拼错、条数不齐、请求非法都在加载期报，
+   不允许"跳过坏用例假装通过"。
+3. **典型用法是 CI 门禁**：策略文件变更后用例集不通过即非零退出。

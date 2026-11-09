@@ -188,21 +188,42 @@ anchor 文件同步到远端 WORM 存储即可）；verify 归档不做自动轮
 
 ---
 
-### M6 —— 工具调用格式适配（只做映射，不引 SDK）
+### M6 —— 工具调用格式适配（只做映射，不引 SDK）✅
 
-- [ ] **OpenAI / Anthropic tool-call JSON ↔ `ActionRequest` 双向映射**
+- [x] **OpenAI / Anthropic tool-call JSON ↔ `ActionRequest` 双向映射**
 
-验收标准：给定两家官方 tool_call 样例 JSON，可无损转成 `ActionRequest` 并回写；
-不新增第三方依赖；畸形输入返回结构化错误而非抛栈。
+验收标准（全部已满足）：
+
+| 验收点 | 证据 |
+|---|---|
+| 两家官方样例可无损转成 `ActionRequest` 并回写（tool/args/元数据 id 逐字段还原） | `gateway/tests/test_toolcall.py::test_openai_round_trip_is_lossless`、`::test_anthropic_round_trip_is_lossless` |
+| 不新增第三方依赖（纯 stdlib，`arguments` JSON 字符串 / `input` 对象两种形态都处理） | `test_toolcall.py::test_openai_arguments_json_string_becomes_object`、`::test_anthropic_empty_input_object_is_allowed` |
+| 畸形输入返回结构化错误（`ToolCallFormatError` 带 code/message/detail，不抛任意栈） | `test_toolcall.py` 19 例畸形输入参数化用例 + `::test_parse_errors_never_leak_other_exceptions` |
+| 同一动作两种格式解析出相同语义（tool/args/指纹一致） | `::test_openai_and_anthropic_map_to_same_action_semantics` |
+
+边界：只做映射，不做流式解析、不做各家 SDK 兼容矩阵；回写时的派生 ID
+（无元数据时 `call_`/`toolu_` + 指纹前缀）是确定性的，不代表任何真实会话。
 
 ---
 
-### M7 —— 策略测试框架
+### M7 —— 策略测试框架 ✅
 
-- [ ] **策略单测 DSL：`{given: [请求...], expect: [裁判...]}`，可作 CI 门禁**
+- [x] **策略单测 DSL：`{given: [请求...], expect: [裁判...]}`，可作 CI 门禁**
 
-验收标准：一条命令跑完策略用例集，失败时打印"第几条请求、期望 vs 实际、命中规则"；
-策略文件变更后用例集不通过则非零退出。
+验收标准（全部已满足）：
+
+| 验收点 | 证据 |
+|---|---|
+| 一条命令跑完策略用例集 | `python3 -m gateway policytest suite.json`（`gateway/policytest.py`） |
+| 失败时打印"第几条请求、期望 vs 实际、命中规则" | `gateway/tests/test_policytest.py::test_policy_change_breaks_suite_and_report_shows_expected_vs_actual` |
+| 策略文件变更后用例集不通过则非零退出（退出码 0/1/2 语义） | `::test_policy_change_breaks_suite_and_report_shows_expected_vs_actual`、`::test_cli_exit_codes` |
+| 用例集加载期全量校验，错误一次报全（未知字段 / 条数不齐 / 请求非法） | `::test_structural_errors_reported_all_at_once` 等 5 例 |
+| 每用例全新引擎：配额/票据不跨用例串扰，结果与顺序无关 | `::test_each_case_gets_fresh_engine` |
+| 支持 M3 策略目录作被测对象；`workspace`/`allow_hosts` 透传分级器 | `::test_registry_directory_policy_supported`、`::test_workspace_option_reaches_classifier` |
+| 仓库自带示例用例集随门禁回归 | `::test_default_policy_example_suite_passes`、`examples/policy-tests/default-suite.json` |
+
+边界：不做断言 DSL 以外的匹配表达式（只断言 effect / rule_id / risk / requires_approval
+四字段）；不做用例集间的参数化继承；不做覆盖率统计。
 
 ---
 

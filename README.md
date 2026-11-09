@@ -24,13 +24,16 @@ agent 想调用工具
 cd wardrail
 
 # 1) 单测门禁
-python3 -m pytest gateway/tests orchestrator/tests -q     # 194 passed
+python3 -m pytest gateway/tests orchestrator/tests -q     # 242 passed
 
 # 2) 端到端仿真（真起 HTTP 服务、真审批、真落盘）
 python3 sim/verify_e2e.py                                  # E2E PASS (15/15)
 
 # 3) 治理语义仿真（复核升级、票据绑定、篡改检测……）
 python3 sim/verify_v2.py                                   # V2 PASS (14/14)
+
+# 4) 策略用例集（改策略后跑一遍，行为变了当场报错）
+python3 -m gateway policytest examples/policy-tests/default-suite.json
 ```
 
 跑一个真实任务：
@@ -76,6 +79,8 @@ python3 -m orchestrator run examples/tasks/benign.json --workspace /tmp/ws \
 | 策略包版本化与灰度（多版本共存 / 确定性灰度 / 一键回滚） | 已实现 | `gateway/tests/test_registry.py` |
 | 审计导出 / 离线校验 CLI / head 外部锚定 | 已实现 | `gateway/tests/test_audit_cli.py`（13 例） |
 | 审批人身份：白名单 + 动作签名 + 自审禁止 | 已实现 | `gateway/tests/test_approvers.py`（17 例） |
+| 工具调用格式适配：OpenAI / Anthropic tool-call ↔ ActionRequest 双向映射 | 已实现 | `gateway/tests/test_toolcall.py`（31 例） |
+| 策略测试框架：`{given, expect}` JSON 用例集，一条命令可作 CI 门禁 | 已实现 | `gateway/tests/test_policytest.py`（17 例） |
 | OS 级隔离（容器/命名空间/VM） | **不做**（见 ROADMAP 禁止事项） | — |
 
 ## 明确不承诺
@@ -101,6 +106,8 @@ gateway/        策略裁决内核（可独立部署为服务）
   registry.py     多版本策略目录 + routing.json 灰度路由（M3）
   risk.py         风险分级与命中信号
   decide.py       ActionRequest / Decision 数据契约
+  toolcall.py     OpenAI / Anthropic tool-call ↔ ActionRequest 双向映射（M6）
+  policytest.py   策略测试框架：JSON 用例集一条命令跑完（M7）
   engine.py       分级 → 配额 → 熔断 → 匹配 → 升级 → 票据 → 审计
   approvals.py    一次性审批票据
   approvers.py    审批人白名单与动作签名（M5）

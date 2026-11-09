@@ -22,6 +22,7 @@ from .decide import (
 from .engine import DecisionEngine
 from .policy import PolicyError, PolicySet, Rule
 from .risk import Risk, RiskClassifier, escalate, max_risk, rank
+from .toolcall import ToolCallFormatError, from_anthropic, from_openai, to_anthropic, to_openai
 
 __version__ = "0.1.0"
 
@@ -43,8 +44,13 @@ __all__ = [
     "RiskClassifier",
     "Rule",
     "Ticket",
+    "ToolCallFormatError",
     "escalate",
+    "from_anthropic",
+    "from_openai",
     "max_risk",
     "rank",
+    "to_anthropic",
+    "to_openai",
     "__version__",
 ]

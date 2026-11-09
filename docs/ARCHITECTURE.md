@@ -129,3 +129,4 @@
 | 新风险维度 | 在 `RiskClassifier` 加信号 + 提升规则，并补测试 | 在 engine 里写 if-else |
 | 新裁决策略 | 写 JSON 规则 | 改 engine 求值顺序 |
 | 接新宿主语言 | 按 `docs/POLICY-SPEC.md` 调 `/v1/decide` | 复制一份策略求值逻辑 |
+| 接不同 LLM 的 tool-call 格式 | 用 `gateway/toolcall.py` 双向映射（OpenAI / Anthropic），畸形输入捕获 `ToolCallFormatError`（带结构化 code） | 引入各家 SDK 或网络依赖 |

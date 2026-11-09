@@ -2,6 +2,7 @@
 
     python3 -m gateway --policy gateway/policies/default.json --port 8787   # 起裁决服务
     python3 -m gateway audit export|anchor|verify ...                        # 审计导出/校验（M4）
+    python3 -m gateway policytest suite.json                                 # 策略用例集门禁（M7）
 
 没有参数校验的花活，只有三件事：加载策略、装配内核、起服务。
 """
@@ -45,6 +46,9 @@ def main(argv: list[str] | None = None) -> int:
     if argv and argv[0] == "audit":
         from .audit_cli import main as audit_main
         return audit_main(argv[1:])
+    if argv and argv[0] == "policytest":
+        from .policytest import main as policytest_main
+        return policytest_main(argv[1:])
 
     parser = argparse.ArgumentParser(prog="wardrail-gateway", description="wardrail 策略裁决服务")
     parser.add_argument("--policy", default=str(Path(__file__).parent / "policies" / "default.json"),
