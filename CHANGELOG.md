@@ -3,6 +3,147 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循语义化版本。本项目只记录**已通过门禁**的变更。
 
+## [0.11.0] - 2026-11-15
+
+路线图 M11：审计取证解释 CLI。M9 query 与 M10 report 之后，事后取证
+"这一条裁决到底发生了什么——命中哪条规则、谁批的、票据何时消费、执行成没成"
+一条命令即可回答，与 query（过滤明细）、report（聚合摘要）互补。
+
+### Added
+
+- `gateway/audit_explain.py`：`python3 -m gateway audit explain`
+  - `--decision-id` / `--seq` 二选一定位决策记录，输出结构化解释 JSON：
+    explanation（effect / risk / rule_id / signals / obligations / policy_hash /
+    fingerprint / actor / tool / task_id / step）+ decision 完整记录；
+  - 链内关联事件（确定性规则，只取 payload 顶层键）：
+    approval_requested / approval_consumed 按指纹匹配，approval_signed /
+    approval_granted / approval_denied 按票据号串联，quota_consume /
+    quota_exceeded 按 actor+tool+task 三元组，tool_result 按 task+tool 二元组；
+  - `--out` 写文件（stdout 不重复输出）；同链同参数输出逐字节确定；
+  - 退出码语义（沿用 M4/M9/M10，无 4）：0 解释生成 / 2 输入错误（文件缺失、
+    JSONL 损坏、参数非法、指定对象不存在或非决策事件）/ 3 哈希链损坏。
+- `python3 -m gateway audit explain` 统一入口可达；export 导出件
+  （无 gateway、无策略）同样可解释。
+- 测试：`gateway/tests/test_audit_explain.py`（16 例），全量门禁 312 passed。
+
+### Fixed
+
+- `gateway/tests/test_audit_report.py::test_day_miss_is_exit_zero_with_zero_counts`：
+  原用"当天减 3 天"的墙钟日期断言 day 过滤未命中，随真实日期漂移会撞上夹具
+  固定日期（2026-11-12/13）导致门禁偶发红；改为从夹具基准日推导未命中日期，
+  不再依赖真实时间。
+
+### 边界
+
+- **链不完好拒绝解释**（退出码 3，不输出任何内容）：与 export/query/report
+  同一原则，不把坏链当复核证据；
+- 关联是"同一链内按显式键匹配"，不推断审批与消费之间的因果关系；不做跨链
+  关联、不解析 payload 嵌套字段；不回放裁决（payload 未记录完整请求参数）。
+
+## [0.10.0] - 2026-11-14
+
+路线图 M10：审计日报 CLI。事后复盘"某 agent 某天被拒了多少次、命中哪条规则最多、
+配额超限几次"不再需要人肉数 JSONL——一条命令输出聚合摘要，与 M9 query
+（过滤明细）互补。
+
+### Added
+
+- `gateway/audit_report.py`：`python3 -m gateway audit report`
+  - 聚合维度：事件类型分布 / 决策 effect 分布（allow/deny/require_approval）/
+    按 actor 聚合（total / allow / deny / require_approval / quota_exceeded）/
+    Top 命中规则（按次数降序、并列按 rule_id 升序，`--top` 截取，默认 5）/
+    tool_result 成败计数（payload.ok 严格为 True 计成功）；
+  - `--day`（记录 ts 的 UTC 日期前缀）与 `--actor`（payload.actor 精确匹配）
+    过滤可组合；`--actor` 会排除 payload 无 actor 的记录（如 tool_result）；
+  - 输出 JSON（stdout 或 `--out` 文件），报告含链 head 与范围内记录数，
+    同链同参数输出逐字节确定；
+  - 参数加载期全量校验，非法项一次报全（day 格式 / top 非负 / actor 非空白）。
+- 退出码语义（沿用 M4/M9，无 4——日报不涉及锚定）：0 报告生成（含空链与
+  0 命中）/ 2 输入错误（文件缺失、JSONL 损坏、参数非法）/ 3 哈希链损坏。
+- `python3 -m gateway audit report` 统一入口可达；export 导出件
+  （无 gateway、无策略）同样可出日报。
+
+### 边界
+
+- **链不完好拒绝出报告**（退出码 3，不输出任何内容）：与 export/query 同一
+  原则，不把坏链当复核证据；
+- 只做本地确定性聚合：不做实时监控、不做推送/告警、不做图表；聚合键只取
+  payload 顶层字段，不解析嵌套结构。
+- 测试：`gateway/tests/test_audit_report.py`（18 例），全量门禁 296 passed。
+
+## [0.9.0] - 2026-11-13
+
+路线图 M9：审计查询 CLI。事后复核"某 agent 某天被拒了哪些动作、命中哪条规则"
+不再需要手工翻 JSONL——一条命令按条件过滤，输出与源链逐字段一致的完整记录。
+
+### Added
+
+- `gateway/audit_query.py`：`python3 -m gateway audit query`
+  - 过滤维度：`--actor` / `--day`（记录 ts 的 UTC 日期前缀）/ `--effect`
+    （allow/deny/require_approval）/ `--rule-id` / `--event`，可自由组合；
+  - 输出 JSONL（stdout 或 `--out` 文件），记录与源链逐字段一致（保留原
+    seq/hash，可回源链核对——查询结果是过滤视图，不作为独立校验对象）；
+  - `--limit` 截取链序前 N 条命中记录；
+  - 过滤参数加载期全量校验，非法项一次报全（day 格式 / effect 枚举 / limit 非负）。
+- 退出码语义（沿用 M4，无 4——查询不涉及锚定）：0 查询完成（含 0 命中）/
+  2 输入错误（文件缺失、JSONL 损坏、参数非法）/ 3 哈希链损坏。
+- `--day` / `--effect` / `--rule-id` 取 decision 类事件 payload 顶层键；
+  非 decision 事件（如 quota_consume）按 `--event` / `--actor` 过滤。
+
+### 边界
+
+- **链不完好拒绝查询**（退出码 3，不返回任何记录）：与 export 同一原则，
+  不把坏链当复核证据；
+- 只做本地确定性过滤：不做检索服务、不做正则/模糊匹配、不解析 payload 嵌套字段；
+- 测试：`gateway/tests/test_audit_query.py`（18 例），全量门禁 278 passed。
+
+## [0.8.0] - 2026-11-11
+
+路线图 M8：进程级执行护栏。`sandbox/` 包（stdlib-only），shell 类副作用
+从裸 `subprocess` 收敛到"资源上限 + 环境收敛 + 强制超时"的统一入口。
+
+### Added
+
+- `sandbox/runner.py`：
+  - `SandboxRunner.run(argv, workdir, timeout)`：固定 argv + `shell=False`；
+    字符串拼接 / 非字符串项 / 空 argv 在进入子进程前以 `GuardError` 拒绝
+    （fail-closed，不产生半执行状态）；
+  - rlimit 四项（AS / NPROC / FSIZE / CORE=0）**逐项降级**：目标值高于宿主
+    hard limit 时取 hard（只收紧不放宽），宿主拒绝修改时沿用现状——
+    单项失败不拖垮整条执行链路（吸收旧版 wd_sandbox 的 setrlimit 崩溃教训）；
+    降级记录由父进程按 `getrlimit` 预先计算，随 `ExecResult.degraded_limits`
+    确定性留痕；
+  - 环境变量白名单：未列入变量对子进程不可见，白名单可配置；
+  - 强制超时：超时强杀并标记 `timed_out`；`timeout` 有硬上限
+    （`MAX_TIMEOUT_SECONDS=3600`），调用方不能超大 timeout 事实上关闭超时；
+  - 命令不存在 / 不可执行返回 127 / 126 结构化结果，不抛子进程异常。
+- `sandbox/tests/test_runner.py` 18 例：断言语义（拒绝 / 收敛 / 超时 /
+  降级 / 子进程内可观测限制），并含与 `orchestrator.tools` 的集成用例。
+
+### Changed
+
+- `orchestrator/tools.py`：`shell.echo` 改经 `SandboxRunner` 执行；
+  对外行为不变（固定 argv、超长文本拒绝、成功返回 stdout）。
+- 单测门禁扩为 `pytest gateway/tests orchestrator/tests sandbox/tests`
+  （`pytest.ini`、`Makefile` 同步）；README / ROADMAP / THREAT-MODEL
+  同步护栏边界声明：**资源与流程限制，不是 OS 级隔离**（禁止事项 1 不变）。
+
+### Verified
+
+| 门禁 | 结果 |
+|---|---|
+| `python3 -m pytest gateway/tests orchestrator/tests sandbox/tests -q` | 全绿（260 passed，新增 18 例） |
+| `python3 sim/verify_e2e.py` | E2E PASS (15/15) |
+| `python3 sim/verify_v2.py` | V2 PASS (14/14) |
+
+### Known limitations
+
+- rlimit 是软限制：有权限的进程可自行放宽；网络在进程级无强制力。
+  护栏不提供隔离性，隔离由部署方（容器档平台）负责；
+- 降级记录反映父进程视角的宿主限额，子进程内个别 setrlimit 被拒绝时
+  沿用宿主现状（该限制保持宿主既有上限，不会比不设更宽）；
+- 不做容器模式（旧 docker 档已随治理层轻量化迁移移除，见 ROADMAP 禁止事项 1）。
+
 ## [0.7.0] - 2026-11-09
 
 路线图 M7：策略测试框架。`{given, expect}` JSON 用例集 + `policytest` 子命令，

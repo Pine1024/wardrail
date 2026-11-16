@@ -24,7 +24,7 @@ agent 想调用工具
 cd wardrail
 
 # 1) 单测门禁
-python3 -m pytest gateway/tests orchestrator/tests -q     # 242 passed
+python3 -m pytest gateway/tests orchestrator/tests sandbox/tests -q     # 312 passed
 
 # 2) 端到端仿真（真起 HTTP 服务、真审批、真落盘）
 python3 sim/verify_e2e.py                                  # E2E PASS (15/15)
@@ -78,9 +78,13 @@ python3 -m orchestrator run examples/tasks/benign.json --workspace /tmp/ws \
 | HTTP 接入：Bearer 鉴权、1MB 请求体上限 | 已实现 | `test_server.py`、`verify_v2.py` 第 12 项 |
 | 策略包版本化与灰度（多版本共存 / 确定性灰度 / 一键回滚） | 已实现 | `gateway/tests/test_registry.py` |
 | 审计导出 / 离线校验 CLI / head 外部锚定 | 已实现 | `gateway/tests/test_audit_cli.py`（13 例） |
+| 审计查询 CLI：按 actor / UTC 日 / effect / 规则过滤（坏链拒绝查询） | 已实现 | `gateway/tests/test_audit_query.py`（18 例） |
+| 审计日报 CLI：按 UTC 日 / actor 聚合（事件/决策/actor/Top 规则，坏链拒绝出报告） | 已实现 | `gateway/tests/test_audit_report.py`（18 例） |
+| 审计取证解释 CLI：单条裁决的结构化解释 + 链内关联事件（坏链拒绝解释） | 已实现 | `gateway/tests/test_audit_explain.py`（16 例） |
 | 审批人身份：白名单 + 动作签名 + 自审禁止 | 已实现 | `gateway/tests/test_approvers.py`（17 例） |
 | 工具调用格式适配：OpenAI / Anthropic tool-call ↔ ActionRequest 双向映射 | 已实现 | `gateway/tests/test_toolcall.py`（31 例） |
 | 策略测试框架：`{given, expect}` JSON 用例集，一条命令可作 CI 门禁 | 已实现 | `gateway/tests/test_policytest.py`（17 例） |
+| 进程级执行护栏：固定 argv / rlimit 逐项降级 / 环境白名单 / 强制超时（**不是隔离**） | 已实现 | `sandbox/tests/test_runner.py`（18 例） |
 | OS 级隔离（容器/命名空间/VM） | **不做**（见 ROADMAP 禁止事项） | — |
 
 ## 明确不承诺
@@ -97,6 +101,8 @@ python3 -m orchestrator run examples/tasks/benign.json --workspace /tmp/ws \
 - **配额是单实例内存记账**：进程重启当日计数清零（审计链上的消耗事件仍可复核）；
   不做分布式配额，不做计费。
 - **`payment.charge` 是模拟记账**，不产生真实资金动作；`shell.echo` 用固定 argv + `shell=False` 执行。
+- **执行护栏不是隔离**：`sandbox/` 只做资源上限（rlimit）、环境收敛与强制超时，
+  有权限的进程可自行放宽 rlimit，网络在进程级无强制力；隔离性由部署方（容器档）负责。
 
 ## 目录
 
@@ -114,6 +120,9 @@ gateway/        策略裁决内核（可独立部署为服务）
   quota.py        按 actor 的日配额（步数/金额，UTC 日界）
   audit.py        哈希链日志
   audit_cli.py    审计导出 / 锚定 / 离线校验 CLI（M4）
+  audit_query.py  审计按条件查询 CLI（M9）：actor / UTC 日 / effect / 规则过滤
+  audit_report.py 审计日报 CLI（M10）：按 UTC 日 / actor 聚合摘要
+  audit_explain.py 审计取证解释 CLI（M11）：单条裁决解释 + 关联审批/配额/结果
   server.py       HTTP 接入（stdlib，无第三方依赖）
   policies/       default.json / strict.json
 orchestrator/   执行器与工具层
@@ -121,6 +130,8 @@ orchestrator/   执行器与工具层
   tools.py        全部副作用收敛处
   gateway_client.py  进程内 / HTTP 两种客户端
 sim/            仿真验证（gate / 回归）
+sandbox/        进程级执行护栏（资源限制与流程控制，非 OS 级隔离）
+  runner.py       固定 argv / rlimit 逐项降级 / 环境白名单 / 强制超时（M8）
 docs/           架构、策略语法、威胁模型
 ```
 

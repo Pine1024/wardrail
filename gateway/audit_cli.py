@@ -1,8 +1,9 @@
-"""审计导出与离线校验 CLI（M4）。
+"""审计导出与离线校验 CLI（M4）+ 审计查询（M9）。
 
     python3 -m gateway audit export --audit audit.jsonl --out export.jsonl --anchor-out anchor.json
     python3 -m gateway audit anchor --audit audit.jsonl --anchor-out anchor.json
     python3 -m gateway audit verify --file export.jsonl --anchor anchor.json
+    python3 -m gateway audit query --audit audit.jsonl --actor agent-1 --day 2026-11-13
 
 退出码：
     0  校验通过（链完好且锚定一致）
@@ -211,7 +212,31 @@ def main(argv: list[str] | None = None) -> int:
     verify_cmd.add_argument("--anchor", default=None,
                             help="head 锚定文件；缺省时报'无法证明未被重算'（退出码 4）")
 
+    # M9：审计查询（实现见 audit_query.py）
+    from .audit_query import register_query_subcommand
+    register_query_subcommand(sub)
+
+    # M10：审计日报（实现见 audit_report.py）
+    from .audit_report import register_report_subcommand
+    register_report_subcommand(sub)
+
+    # M11：审计取证解释（实现见 audit_explain.py）
+    from .audit_explain import register_explain_subcommand
+    register_explain_subcommand(sub)
+
     args = parser.parse_args(argv)
+    if args.command == "query":
+        # M9：query 子命令实现在 audit_query.py，这里只负责挂载
+        from .audit_query import cmd_query
+        return cmd_query(args)
+    if args.command == "report":
+        # M10：report 子命令实现在 audit_report.py，这里只负责挂载
+        from .audit_report import cmd_report
+        return cmd_report(args)
+    if args.command == "explain":
+        # M11：explain 子命令实现在 audit_explain.py，这里只负责挂载
+        from .audit_explain import cmd_explain
+        return cmd_explain(args)
     handlers = {"export": cmd_export, "anchor": cmd_anchor, "verify": cmd_verify}
     return handlers[args.command](args)
 

@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 import os
-import subprocess
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -18,9 +17,14 @@ from typing import Any, Callable, Mapping
 
 from gateway.paths import PathEscape, resolve_under
 from gateway.risk import Risk
+from sandbox.runner import SandboxRunner
 
 MAX_READ_BYTES = 1024 * 1024
 MAX_HTTP_BYTES = 64 * 1024
+
+#: shell 类命令统一走进程级执行护栏（M8）：固定 argv / rlimit / 环境白名单 /
+#: 强制超时。护栏是资源与流程限制，不是 OS 级隔离（见 ROADMAP 禁止事项 1）。
+_SHELL_RUNNER = SandboxRunner()
 
 
 class UnknownTool(KeyError):
@@ -166,10 +170,15 @@ def build_default_registry(
         text = str(args.get("text", ""))
         if len(text) > 4096:
             return ToolResult(ok=False, error="echo 文本过长")
-        completed = subprocess.run(  # noqa: S603 - 固定 argv，shell=False
-            ["echo", text], capture_output=True, timeout=5, check=False
+        result = _SHELL_RUNNER.run(["echo", text], timeout=5)
+        if result.timed_out:
+            return ToolResult(ok=False, error="命令超时被强制终止")
+        ok = result.exit_code == 0
+        return ToolResult(
+            ok=ok,
+            output=result.stdout.strip() if ok else None,
+            error=None if ok else (result.stderr.strip() or f"退出码 {result.exit_code}"),
         )
-        return ToolResult(ok=completed.returncode == 0, output=completed.stdout.decode("utf-8", "replace").strip())
 
     ledger: list[dict[str, Any]] = []
 

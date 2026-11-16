@@ -65,7 +65,7 @@ wardrail 是 **AI agent 的治理层**，不是 agent 框架、不是执行沙�
 5. **跑门禁**（缺一不可，全绿才能算完成）：
 
    ```bash
-   python3 -m pytest gateway/tests orchestrator/tests -q   # 必须 0 failed
+   python3 -m pytest gateway/tests orchestrator/tests sandbox/tests -q   # 必须 0 failed
    python3 sim/verify_e2e.py                               # 必须 E2E PASS
    python3 sim/verify_v2.py                                # 必须 V2 PASS
    ```
@@ -224,6 +224,119 @@ anchor 文件同步到远端 WORM 存储即可）；verify 归档不做自动轮
 
 边界：不做断言 DSL 以外的匹配表达式（只断言 effect / rule_id / risk / requires_approval
 四字段）；不做用例集间的参数化继承；不做覆盖率统计。
+
+### M8 —— 进程级执行护栏（容器档资源与流程约束）✅
+
+- [x] **固定 argv + rlimit 逐项降级 + 环境变量白名单 + 强制超时；明确非 OS 硬沙箱**
+
+为什么现在做：工具层的 shell 类副作用此前是裸 `subprocess`——没有资源上限、
+没有环境收敛、超时语义散落各处；执行器预算熔断管的是"整个任务"，管不到
+"单条命令"。护栏只做**流程与资源限制**，四道筛子全过：不碰内核隔离
+（无 unshare/bwrap/docker/firejail）、零第三方依赖、不需值守、验收全部可断言。
+
+验收标准（全部已满足）：
+
+| 验收点 | 证据 |
+|---|---|
+| 固定 argv + `shell=False`；字符串拼接 / 非字符串项在进入子进程前结构化拒绝 | `sandbox/tests/test_runner.py::test_string_command_is_rejected`、`::test_non_string_item_is_rejected` |
+| 超时强杀标记 `timed_out`，不抛子进程异常；timeout 有硬上限，不可被事实上关闭 | `::test_timeout_kills_process_and_marks_timed_out`、`::test_timeout_above_cap_is_rejected` |
+| rlimit 逐项降级：目标超宿主 hard limit 取 hard（只收紧不放宽），单项失败不拖垮执行 | `::test_oversized_limit_degrades_to_hard_and_still_runs` |
+| 子进程内可观测 FSIZE 收紧、CORE 归零（限制真的生效，不是摆设） | `::test_child_observes_fsize_and_core_limits` |
+| 环境变量白名单：未列入变量对子进程不可见，白名单可配置 | `::test_env_whitelist_hides_non_whitelisted_variable`、`::test_env_whitelist_is_configurable` |
+| 命令不存在 / 不可执行返回 127 / 126 结构化结果，不抛异常 | `::test_command_not_found_returns_127_structured` |
+| `shell.echo` 走护栏，原有语义（固定 argv、超长拒绝）不变 | `::test_orchestrator_shell_echo_routes_through_guard`、`::test_orchestrator_shell_echo_survives_huge_text_limit` |
+
+边界：这是**资源与流程限制，不是隔离**——有权限的进程可自行放宽 rlimit，
+网络在进程级无强制力；隔离性仍由部署方（容器档平台）负责（禁止事项 1）。
+不做容器模式（旧 docker 档已随架构迁移移除）；降级记录由父进程按 `getrlimit`
+预先计算，是确定性快照、随结果留痕。
+
+---
+
+### M9 —— 审计查询 CLI ✅
+
+- [x] **`wardrail audit query`：按 actor / UTC 日 / effect / 规则 / 事件类型过滤审计链**
+
+为什么现在做：M4 只能全量导出，事后复核"某 agent 某天被拒了哪些动作、命中哪条
+规则"要手工翻 JSONL。查询是纯留痕层能力，零依赖可实现，且与 export 同一原则：
+**链不完好就拒绝查询**（不把坏链当证据）。
+
+验收标准（全部已满足）：
+
+| 验收点 | 证据 |
+|---|---|
+| 一条命令按条件过滤，输出与源链逐字段一致的完整记录（JSONL，stdout 或 `--out`） | `gateway/tests/test_audit_query.py::test_actor_filter_returns_only_that_actor`、`::test_out_file_writes_full_records_verbatim` |
+| 过滤维度：`--actor` / `--day`（UTC 日期前缀）/ `--effect` / `--rule-id` / `--event`，可组合 | `::test_combined_filters_narrow_down`、`::test_day_filter_matches_record_utc_date`、`::test_event_filter_excludes_other_event_types` |
+| 链被就地篡改或序号断裂 → 退出码 3，**不返回任何记录** | `::test_tampered_record_rejects_query`、`::test_broken_sequence_rejects_query` |
+| 文件缺失 / JSONL 损坏 → 退出码 2（输入问题，区别于链被改） | `::test_corrupt_jsonl_is_input_error`、`::test_missing_file_is_input_error` |
+| 过滤参数加载期校验，非法项一次报全（day 格式 / effect 枚举 / limit 非负） | `::test_invalid_filters_reported_all_at_once` |
+| 0 命中与空链都是有效答案（退出码 0，输出为空） | `::test_no_match_is_exit_zero_with_empty_result`、`::test_empty_chain_is_valid_and_matches_nothing` |
+| `--limit` 截取链序前 N 条；export 导出件（无 gateway、无策略）同样可查 | `::test_limit_caps_result_and_keeps_chain_order`、`::test_query_works_on_exported_file` |
+| 统一入口 `python3 -m gateway audit query` 可达 | `::test_gateway_entry_dispatches_audit_query` |
+
+边界：查询结果是**源链的过滤视图**（保留原 seq/hash，可回源链核对），本身不是
+一条连续链、不作为独立校验对象；只做本地确定性过滤——不做检索服务、不做正则/
+模糊匹配、不解析 payload 嵌套字段（actor/effect/rule_id 取 decision 类事件
+payload 顶层键）。
+
+---
+
+### M10 —— 审计日报 CLI ✅
+
+- [x] **`wardrail audit report`：按 UTC 日 / actor 聚合审计链，输出事件分布、决策分布、Top 规则**
+
+为什么现在做：M9 只能过滤明细，事后复盘"这个 agent 这天被拒了多少次、命中哪条
+规则最多、配额超限几次"仍要人肉数行数。日报是纯留痕层聚合，零依赖可实现，
+与 query 同一原则：**链不完好就拒绝出报告**。
+
+验收标准（全部已满足）：
+
+| 验收点 | 证据 |
+|---|---|
+| 一条命令输出聚合报告（JSON）：事件分布 / 决策 effect 分布 / 按 actor 聚合（含 quota_exceeded）/ Top 命中规则 / tool_result 成败 | `gateway/tests/test_audit_report.py::test_report_aggregates_decisions_events_and_actors`、`::test_top_rules_sorted_by_count_then_rule_id`、`::test_tool_result_counts_strict_ok` |
+| `--day`（UTC 日期前缀）与 `--actor` 过滤可组合；`--actor` 排除 payload 无 actor 的记录 | `::test_day_filter_scopes_to_that_utc_day`、`::test_actor_filter_scopes_and_excludes_actorless_records`、`::test_combined_filters_narrow_down` |
+| 链被就地篡改或序号断裂 → 退出码 3，**不输出任何报告** | `::test_tampered_record_rejects_report`、`::test_broken_sequence_rejects_report` |
+| 文件缺失 / JSONL 损坏 → 退出码 2（输入问题，区别于链被改） | `::test_missing_file_is_input_error`、`::test_corrupt_jsonl_is_input_error` |
+| 参数加载期校验，非法项一次报全（day 格式 / top 非负 / actor 非空白） | `::test_invalid_filters_reported_all_at_once` |
+| 空链 / 0 命中都是有效答案（退出码 0，head=GENESIS、计数全零） | `::test_empty_chain_is_valid`、`::test_day_miss_is_exit_zero_with_zero_counts` |
+| 报告确定性（同链同参数两次输出逐字节一致）；`--out` 写文件、stdout 不重复输出 | `::test_report_is_deterministic`、`::test_out_file_writes_json_report` |
+| export 导出件（无 gateway、无策略）同样可出日报；统一入口 `python3 -m gateway audit report` 可达 | `::test_report_works_on_exported_file`、`::test_gateway_entry_dispatches_audit_report` |
+
+边界：只做本地确定性聚合——不做实时监控、不做推送/告警（那是需要值守的方向，
+违反禁止事项 2）、不做图表；聚合键只取 payload 顶层字段，不解析嵌套结构；
+`tool_result` 成败按 payload.ok 严格为 True 计成功，其余计失败。
+
+---
+
+### M11 —— 审计取证解释 CLI ✅
+
+- [x] **`wardrail audit explain`：单条裁决的结构化解释 + 链内关联事件（审批闭环 / 配额 / 执行结果）**
+
+为什么现在做：M9 query 回答"哪些记录符合过滤条件"，M10 report 回答"某天整体
+怎么样"，但事后取证"**这一条裁决到底发生了什么**——命中哪条规则、谁批的、
+票据何时消费、执行成没成"仍要把 JSONL 全文读给人看。解释是纯留痕层聚合，
+零依赖可实现，与 query/report 同一原则：**链不完好就拒绝解释**。
+（本项实施前先修复了门禁中一处时间相关测试缺陷：`test_audit_report.py` 的
+"day 未命中"用例用墙钟推日期，撞上夹具固定日期后必然失败；改为从夹具基准日
+推导，不再依赖真实时间。）
+
+验收标准（全部已满足）：
+
+| 验收点 | 证据 |
+|---|---|
+| 一条命令输出单条裁决的结构化解释（explanation：effect / risk / rule_id / signals / obligations / policy_hash / fingerprint / actor / tool / task_id / step） | `gateway/tests/test_audit_explain.py::test_explain_returns_decision_with_rule_and_signals` |
+| 关联规则确定性：审批请求/消费按指纹、签署/批准/拒绝按票据号串联、配额按 actor+tool+task、tool_result 按 task+tool；无关事件不串入 | `::test_related_approval_events_correlated_by_fingerprint_and_ticket`、`::test_quota_and_tool_result_correlated_by_task_actor_tool` |
+| `--decision-id` / `--seq` 二选一；选择器缺失/冲突、取值非法一次报全（退出码 2） | `::test_selector_required_exactly_once_all_at_once`、`::test_invalid_selector_values_reported_all_at_once` |
+| 指定对象不存在 / seq 指向非决策事件 → 退出码 2 并明确报错 | `::test_decision_id_not_found_is_input_error`、`::test_seq_pointing_to_non_decision_is_input_error` |
+| 链被就地篡改或序号断裂 → 退出码 3，**不输出任何解释** | `::test_tampered_chain_rejects_explain`、`::test_broken_sequence_rejects_explain` |
+| 文件缺失 / JSONL 损坏 / 空链（无决策可解释）→ 退出码 2 | `::test_corrupt_jsonl_is_input_error`、`::test_missing_file_is_input_error`、`::test_empty_chain_is_input_error` |
+| 输出确定性（同链同参数逐字节一致）；`--out` 写文件、stdout 不重复输出 | `::test_explain_is_deterministic_and_out_file` |
+| export 导出件（无 gateway、无策略）同样可解释；统一入口 `python3 -m gateway audit explain` 可达 | `::test_explain_works_on_exported_file`、`::test_gateway_entry_dispatches_audit_explain` |
+
+边界：只读本地 JSONL 做确定性关联——不做检索服务、不做跨链关联、不解析
+payload 嵌套字段；关联是"同一链内按显式键匹配"，不推断审批与消费之间的
+因果关系（由人按链序自行判断）；decision 事件不回放、不重算裁决
+（payload 未记录完整请求参数，重放需扩展审计格式，暂不做）。
 
 ---
 
