@@ -24,7 +24,7 @@ agent 想调用工具
 cd wardrail
 
 # 1) 单测门禁
-python3 -m pytest gateway/tests orchestrator/tests sandbox/tests -q     # 312 passed
+python3 -m pytest gateway/tests orchestrator/tests sandbox/tests -q     # 327 passed
 
 # 2) 端到端仿真（真起 HTTP 服务、真审批、真落盘）
 python3 sim/verify_e2e.py                                  # E2E PASS (15/15)
@@ -81,7 +81,7 @@ python3 -m orchestrator run examples/tasks/benign.json --workspace /tmp/ws \
 | 审计查询 CLI：按 actor / UTC 日 / effect / 规则过滤（坏链拒绝查询） | 已实现 | `gateway/tests/test_audit_query.py`（18 例） |
 | 审计日报 CLI：按 UTC 日 / actor 聚合（事件/决策/actor/Top 规则，坏链拒绝出报告） | 已实现 | `gateway/tests/test_audit_report.py`（18 例） |
 | 审计取证解释 CLI：单条裁决的结构化解释 + 链内关联事件（坏链拒绝解释） | 已实现 | `gateway/tests/test_audit_explain.py`（16 例） |
-| 审批人身份：白名单 + 动作签名 + 自审禁止 | 已实现 | `gateway/tests/test_approvers.py`（17 例） |
+| 审批人身份：白名单 + 动作签名 + 自审禁止 | 已实现 | `gateway/tests/test_approvers.py`（21 例） |
 | 工具调用格式适配：OpenAI / Anthropic tool-call ↔ ActionRequest 双向映射 | 已实现 | `gateway/tests/test_toolcall.py`（31 例） |
 | 策略测试框架：`{given, expect}` JSON 用例集，一条命令可作 CI 门禁 | 已实现 | `gateway/tests/test_policytest.py`（17 例） |
 | 策略变更对照：`policy diff` 逐字段差异、审批人名单不泄密钥、退出码可作 CI 门禁 | 已实现 | `gateway/tests/test_policy_diff.py`（15 例） |
@@ -115,6 +115,7 @@ gateway/        策略裁决内核（可独立部署为服务）
   decide.py       ActionRequest / Decision 数据契约
   toolcall.py     OpenAI / Anthropic tool-call ↔ ActionRequest 双向映射（M6）
   policytest.py   策略测试框架：JSON 用例集一条命令跑完（M7）
+  policy_diff.py  策略变更对照 CLI（M12）：两份策略逐字段差异
   engine.py       分级 → 配额 → 熔断 → 匹配 → 升级 → 票据 → 审计
   approvals.py    一次性审批票据
   approvers.py    审批人白名单与动作签名（M5）

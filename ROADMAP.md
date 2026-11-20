@@ -373,6 +373,30 @@ policytest 用例集的职责：改版前后各跑一遍即知）；报告不解
 
 ---
 
+### M13 —— 文档与实现对齐（收敛轮）✅
+
+- [x] **逐条核对 README 能力矩阵的用例数与"30 秒上手"命令，修正漂移；不新增任何能力**
+
+为什么现在做：M1–M12 每项都在追加能力，README 里的数字靠手写维护，已经出现
+漂移（门禁总数停留在 M9 时期的 312，实际 327；`test_approvers.py` 记 17 例，
+实际 21 例）。这类漂移直接违反禁止事项 3（文档不做超出实现的宣传）的**镜像面**：
+写少了同样让人无法把描述对回测试。收敛轮只做对齐，零新概念。
+
+验收标准（全部已满足）：
+
+| 验收点 | 证据 |
+|---|---|
+| README「30 秒上手」的门禁数字与实际一致（327 passed） | 本节实施时实测 `pytest gateway/tests orchestrator/tests sandbox/tests -q` → 327 passed；`grep -n '327 passed' README.md` |
+| 能力矩阵每行标注的用例数与 `pytest <file> -q` 实测一致 | 逐文件比对：`test_approvers.py` 由 17 例修正为 21 例；其余 8 个文件实测一致 |
+| README 目录清单包含 M10/M11/M12 的模块（不得漏列已有文件） | `grep -n 'audit_report.py\|audit_explain.py\|policy_diff.py' README.md` 均命中 |
+| 「30 秒上手」四条命令可原样执行成功（含 `policytest` 用例集 PASS、`orchestrator run benign.json` 得到 `status=completed`） | 实施时实测：`policytest` PASS（5 用例 / 6 断言）；起服务后 `orchestrator run examples/tasks/benign.json` 两步 `ok`、`status=completed` |
+| 门禁全绿，行为零变化（本项不改任何运行时代码） | `327 passed` + E2E 15/15 + V2 14/14 |
+
+边界：只改文档，不改运行时代码；不批量重排 README 章节、不重写措辞、不追求
+"更好看的"能力表——只修与实测不符的数字与遗漏的模块条目。
+
+---
+
 ## 失败与搁置记录
 
 | 项 | 尝试次数 | 原因 | 已尝试 | 结论 |

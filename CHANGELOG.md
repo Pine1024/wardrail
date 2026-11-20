@@ -3,6 +3,25 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循语义化版本。本项目只记录**已通过门禁**的变更。
 
+## [0.12.1] - 2026-11-20
+
+路线图 M13：文档与实现对齐（收敛轮）。不改任何运行时代码，只把 README 里
+靠手写的数字与清单对回实测——写少了同样是"文档对不上测试"。
+
+### Fixed
+
+- `README.md`「30 秒上手」的门禁数字停留在 M9 时期（`312 passed`），
+  修正为实测 `327 passed`；
+- 能力矩阵 `test_approvers.py` 标注 17 例，实测 21 例，修正；
+- README 目录清单补上已有的 `policy_diff.py`（M12）。
+
+### Verified
+
+- 能力矩阵逐文件比对实测：其余 8 个测试文件标注数与 `pytest -q` 一致；
+- 「30 秒上手」四条命令原样执行通过：`policytest` PASS（5 用例 / 6 断言）、
+  `orchestrator run examples/tasks/benign.json` → `status=completed`；
+- 门禁：`327 passed` / E2E PASS (15/15) / V2 PASS (14/14)。
+
 ## [0.12.0] - 2026-11-20
 
 路线图 M12：策略变更对照 CLI。M3 让策略可以多版本共存与一键回滚之后，
