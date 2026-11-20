@@ -3,6 +3,36 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循语义化版本。本项目只记录**已通过门禁**的变更。
 
+## [0.12.0] - 2026-11-20
+
+路线图 M12：策略变更对照 CLI。M3 让策略可以多版本共存与一键回滚之后，
+"新版到底改了什么"仍要人肉对两份 JSON——一条命令列清规则增删改、复核线/
+配额/审批人名单变化，退出码与 `diff(1)` 同义，可直接进 CI 作改版门禁。
+
+### Added
+
+- `gateway/policy_diff.py`：`python3 -m gateway policy diff OLD.json NEW.json [--out FILE]`
+  - 规则差异：新增 / 删除 / 修改（逐字段 old→new），按规则 id 与字段名排序，
+    规则在 JSON 数组中的顺序不影响结果（语义级比较，经策略加载归一化）；
+  - 全局配置变化（name / version / default_effect / review_floor /
+    risk_ceiling）与 `quotas` 逐 key 对照；
+  - 审批人白名单变化只报**名单**（`approvers_added` / `approvers_removed`），
+    密钥明文不进报告（M5 边界不变：密钥仍是明文放策略 JSON，diff 不回显）；
+  - 报告携带两份策略 hash（与裁决留痕的 `policy_hash` 同源，可对上审计链）；
+  - `--out` 写文件（stdout 不重复输出）；同输入同参数输出逐字节确定；
+  - 退出码：0 一致 / 1 有差异 / 2 输入错误（文件缺失、JSON 非法、策略校验
+    失败、子命令非法）；两份文件各自的错误一次报全。
+- `python3 -m gateway policy diff` 统一入口可达（`gateway/__main__.py`）。
+- 测试：`gateway/tests/test_policy_diff.py`（15 例），全量门禁 327 passed。
+
+### 边界
+
+- 只做两份本地策略文件的确定性对照；多版本策略目录里的版本文件
+  （`name@version.json`）本身是策略 JSON，直接当两个文件传参，不做
+  `--registry` 选择器；
+- 不做影响面分析（哪些请求会被改判）——那是 policytest（M7）的职责，
+  改版前后各跑一遍用例集即知；diff 只回答"改了什么"。
+
 ## [0.11.0] - 2026-11-15
 
 路线图 M11：审计取证解释 CLI。M9 query 与 M10 report 之后，事后取证

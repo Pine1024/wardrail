@@ -275,3 +275,34 @@ FAIL 用例「凭据目录拒绝」第 1 条请求 (tool=fs.read)
 2. **加载期全量校验，错误一次报全**：字段拼错、条数不齐、请求非法都在加载期报，
    不允许"跳过坏用例假装通过"。
 3. **典型用法是 CI 门禁**：策略文件变更后用例集不通过即非零退出。
+
+## 11. 策略变更对照（M12）
+
+```bash
+python3 -m gateway policy diff old.json new.json [--out diff.json]
+```
+
+对比两份策略 JSON，输出一份确定性差异报告（JSON）：
+
+- `old` / `new`：各自的 path、name、version、hash——hash 与裁决留痕里的
+  `policy_hash` 同源，diff 报告可以和审计链上的记录对上；
+- `meta_changes`：全局配置变化（name / version / default_effect /
+  review_floor / risk_ceiling），逐字段列出 old→new；
+- `quota_changes`：日配额 `quotas` 按 key 的新增 / 删除 / 值变化；
+- `approvers_added` / `approvers_removed`：审批人名单增减，
+  **只报名单，不回显密钥明文**（密钥保管边界见第 8 节）；
+- `rules_added` / `rules_removed` / `rules_changed`：规则增删改，
+  修改按字段列出 old→new，按规则 id 与字段名排序。
+
+### 11.1 语义与边界
+
+1. **按语义比较，不比排版**：规则先经策略加载归一化，两份内容相同但规则在
+   数组里顺序不同的策略对照结果为一致（`identical: true`，退出码 0）。
+2. **退出码**：0 两份策略语义一致 / 1 存在差异（与 `diff(1)` 同义，可直接作
+   CI 门禁：改策略必须带一份评审过的 diff）/ 2 输入错误（文件缺失、JSON
+   非法、策略校验失败、子命令非法）。
+3. **输入错误一次报全**：两份文件各自的问题在同一次报错里全部列出。
+4. **多版本策略目录**：目录里的版本文件（`name@version.json`）本身就是策略
+   JSON，直接当两个文件传参即可，不另做 `--registry` 选择器。
+5. **不做影响面分析**：想知道"这次改动会改判哪些请求"，用第 10 节的策略
+   测试框架——改版前后各跑一遍用例集即知；diff 只回答"改了什么"。

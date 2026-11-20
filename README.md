@@ -84,6 +84,7 @@ python3 -m orchestrator run examples/tasks/benign.json --workspace /tmp/ws \
 | 审批人身份：白名单 + 动作签名 + 自审禁止 | 已实现 | `gateway/tests/test_approvers.py`（17 例） |
 | 工具调用格式适配：OpenAI / Anthropic tool-call ↔ ActionRequest 双向映射 | 已实现 | `gateway/tests/test_toolcall.py`（31 例） |
 | 策略测试框架：`{given, expect}` JSON 用例集，一条命令可作 CI 门禁 | 已实现 | `gateway/tests/test_policytest.py`（17 例） |
+| 策略变更对照：`policy diff` 逐字段差异、审批人名单不泄密钥、退出码可作 CI 门禁 | 已实现 | `gateway/tests/test_policy_diff.py`（15 例） |
 | 进程级执行护栏：固定 argv / rlimit 逐项降级 / 环境白名单 / 强制超时（**不是隔离**） | 已实现 | `sandbox/tests/test_runner.py`（18 例） |
 | OS 级隔离（容器/命名空间/VM） | **不做**（见 ROADMAP 禁止事项） | — |
 

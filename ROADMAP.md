@@ -340,6 +340,39 @@ payload 嵌套字段；关联是"同一链内按显式键匹配"，不推断审�
 
 ---
 
+### M12 —— 策略变更对照 CLI ✅
+
+- [x] **`wardrail policy diff`：两份策略逐字段对照，输出确定性 JSON 差异，可作改版评审/CI 门禁**
+
+为什么现在做：M3 让策略可以多版本共存与一键回滚，但"新版到底改了什么"仍要
+人肉对两份 JSON。改版评审是纯策略层诉求：规则增删改、复核线/风险上限变化、
+配额调整、审批人名单增减，一条命令列清楚，退出码 0（一致）/ 1（有差异，与
+`diff(1)` 同义）可直接进 CI。四道筛子全过：不碰隔离、零第三方依赖、不需值守、
+验收全部可断言。
+
+验收标准（全部已满足）：
+
+| 验收点 | 证据 |
+|---|---|
+| 两份语义一致（含规则在数组中顺序不同）的策略对照结果 identical、退出码 0 | `gateway/tests/test_policy_diff.py::test_identical_policies_yield_empty_diff`、`::test_rule_reordering_in_json_is_not_a_change` |
+| 规则新增/删除按 id 排序输出；修改按字段列出 old→new | `::test_rule_add_and_remove_detected_with_ids`、`::test_rule_change_reports_field_level_old_new` |
+| 全局配置（version / review_floor 等）与 quotas 逐 key 变化可对照 | `::test_meta_and_quota_changes_reported` |
+| 审批人白名单变化只报名单（新增/移除的审批人名），**密钥明文不出现在报告里** | `::test_approvers_change_reports_names_not_secrets` |
+| 报告携带两份策略 hash（与裁决留痕的 policy_hash 同源，可对上审计链） | `::test_diff_report_carries_both_policy_hashes` |
+| 两份文件各自的输入错误（缺失 / JSON 非法 / 策略校验失败）一次报全 | `::test_both_files_missing_reports_both_errors_at_once`、`::test_invalid_json_and_invalid_policy_both_reported` |
+| 退出码语义：0 一致 / 1 有差异 / 2 输入错（含子命令非法）；`--out` 写文件不重复输出 | `::test_cli_exit_codes_identical_vs_diff`、`::test_cli_missing_file_is_input_error`、`::test_cli_bad_subcommand_is_input_error`、`::test_cli_out_file_writes_report_without_stdout_duplication` |
+| 同输入同参数输出逐字节一致 | `::test_cli_report_is_deterministic_bytes` |
+| 统一入口 `python3 -m gateway policy diff` 可达 | `::test_gateway_entry_dispatches_policy_diff` |
+
+边界：只做**两份本地策略文件**的确定性对照——多版本策略目录里的版本文件
+（`name@version.json`）本身就是策略 JSON，直接当两个文件传参即可，不另做
+`--registry` 选择器；不做语义级"影响面分析"（哪些请求会被改判——那是
+policytest 用例集的职责：改版前后各跑一遍即知）；报告不解析、不展示规则
+正则的匹配效果；策略 JSON 里的审批人密钥是明文（M5 边界不变），diff 只对
+名单做增减对照、不回显密钥。
+
+---
+
 ## 失败与搁置记录
 
 | 项 | 尝试次数 | 原因 | 已尝试 | 结论 |
