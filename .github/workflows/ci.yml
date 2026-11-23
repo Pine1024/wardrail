@@ -24,8 +24,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install pytest
 
-      - name: Unit tests (gateway + orchestrator)
-        run: pytest gateway/tests orchestrator/tests -q
+      - name: Unit tests (gateway + orchestrator + sandbox)
+        run: pytest gateway/tests orchestrator/tests sandbox/tests -q
 
       - name: Sim V1 end-to-end verification
         run: python sim/verify_e2e.py

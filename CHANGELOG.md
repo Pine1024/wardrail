@@ -3,6 +3,24 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循语义化版本。本项目只记录**已通过门禁**的变更。
 
+## [0.12.2] - 2026-11-23
+
+CI 门禁一致性修复：`.github/workflows/ci.yml` 的单测步骤此前只跑
+`pytest gateway/tests orchestrator/tests -q`，漏了 `sandbox/tests`——
+M8 进程级执行护栏（rlimit 逐项降级、环境变量白名单、强制超时、固定 argv）
+只在本地门禁被验证，CI 里完全没有覆盖。补齐后 CI 与 ROADMAP 规定的
+门禁命令一致。不改任何运行时代码。
+
+### Fixed
+
+- CI 单测步骤改为 `pytest gateway/tests orchestrator/tests sandbox/tests -q`
+  （与 ROADMAP「跑门禁」章节及 README「30 秒上手」的命令一致）。
+
+### Verified
+
+- 本地门禁 `327 passed` / E2E PASS (15/15) / V2 PASS (14/14) 不变
+  （本项只改 CI 配置，不影响测试结果）。
+
 ## [0.12.1] - 2026-11-20
 
 路线图 M13：文档与实现对齐（收敛轮）。不改任何运行时代码，只把 README 里
