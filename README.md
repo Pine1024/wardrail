@@ -24,7 +24,7 @@ agent 想调用工具
 cd wardrail
 
 # 1) 单测门禁
-python3 -m pytest gateway/tests orchestrator/tests sandbox/tests -q     # 327 passed
+python3 -m pytest gateway/tests orchestrator/tests sandbox/tests -q     # 337 passed
 
 # 2) 端到端仿真（真起 HTTP 服务、真审批、真落盘）
 python3 sim/verify_e2e.py                                  # E2E PASS (15/15)
@@ -81,6 +81,7 @@ python3 -m orchestrator run examples/tasks/benign.json --workspace /tmp/ws \
 | 审计查询 CLI：按 actor / UTC 日 / effect / 规则过滤（坏链拒绝查询） | 已实现 | `gateway/tests/test_audit_query.py`（18 例） |
 | 审计日报 CLI：按 UTC 日 / actor 聚合（事件/决策/actor/Top 规则，坏链拒绝出报告） | 已实现 | `gateway/tests/test_audit_report.py`（18 例） |
 | 审计取证解释 CLI：单条裁决的结构化解释 + 链内关联事件（坏链拒绝解释） | 已实现 | `gateway/tests/test_audit_explain.py`（16 例） |
+| 审计时间窗切片 CLI：`audit slice` 按时间窗切出可独立校验的子链（重链/重编号，坏链拒绝切片） | 已实现 | `gateway/tests/test_audit_slice.py`（10 例） |
 | 审批人身份：白名单 + 动作签名 + 自审禁止 | 已实现 | `gateway/tests/test_approvers.py`（21 例） |
 | 工具调用格式适配：OpenAI / Anthropic tool-call ↔ ActionRequest 双向映射 | 已实现 | `gateway/tests/test_toolcall.py`（31 例） |
 | 策略测试框架：`{given, expect}` JSON 用例集，一条命令可作 CI 门禁 | 已实现 | `gateway/tests/test_policytest.py`（17 例） |
@@ -125,6 +126,7 @@ gateway/        策略裁决内核（可独立部署为服务）
   audit_query.py  审计按条件查询 CLI（M9）：actor / UTC 日 / effect / 规则过滤
   audit_report.py 审计日报 CLI（M10）：按 UTC 日 / actor 聚合摘要
   audit_explain.py 审计取证解释 CLI（M11）：单条裁决解释 + 关联审批/配额/结果
+  audit_slice.py  审计时间窗切片 CLI（M14）：按时间窗切出可独立校验的子链
   server.py       HTTP 接入（stdlib，无第三方依赖）
   policies/       default.json / strict.json
 orchestrator/   执行器与工具层

@@ -3,6 +3,37 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循语义化版本。本项目只记录**已通过门禁**的变更。
 
+## [0.13.0] - 2026-12-22
+
+M14 审计时间窗切片 CLI（`audit slice`）：把审计链按 `--from`/`--to` UTC 时间窗
+切出子链，**seq 重编号为 1..N、prev 从 GENESIS 起重新链接、hash 用 `_digest` 逐条
+重算**，使片段可脱离原链独立校验（`audit verify --file slice.jsonl --anchor
+slice-anchor.json` 通过）。与 `audit query` 的区别：query 输出原链散记录（不能
+独立校验），slice 输出自洽的一段。纯 stdlib，不改原链锚定语义。
+
+### Added
+
+- `gateway/audit_slice.py`：`audit slice` 子命令（`--audit/--from/--to/--out/--anchor-out`）。
+  - 时间窗含边界；缺 `--to` 视为到最新；空窗口输出空切片（退出码 0，空结果是有效答案）。
+  - 坏链拒绝切片（退出码 3）；时间参数非法（非 ISO / from>to）一次报全（退出码 2）。
+  - 输出保留原记录 `ts`/`event`/`payload`，只重写 `seq`/`prev`/`hash` 使其自洽；
+    同输入同参数输出逐字节一致；写出 head 锚定文件（`kind=wardrail-audit-anchor`）。
+- `gateway/tests/test_audit_slice.py`（10 例）：重链、时间窗过滤、独立校验、空窗口、
+  坏链拒切片、参数校验、锚定一致、确定性、统一入口可达。
+
+### Changed
+
+- `gateway/audit_cli.py`：挂载 `slice` 子命令（`register_slice_subcommand` + dispatch）。
+- `README.md`：能力矩阵新增 M14 一行、目录清单新增 `audit_slice.py`、门禁数字 337 passed。
+
+### Verified
+
+| 门禁 | 结果 |
+|---|---|
+| `python3 -m pytest gateway/tests orchestrator/tests sandbox/tests -q` | 337 passed |
+| `python3 sim/verify_e2e.py` | E2E PASS (15/15) |
+| `python3 sim/verify_v2.py` | V2 PASS (14/14) |
+
 ## [0.12.3] - 2026-12-22
 
 文档/流程对齐：在 ROADMAP「每次执行的工作规范」新增第 0 步「同步基线」——

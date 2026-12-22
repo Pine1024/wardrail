@@ -224,6 +224,10 @@ def main(argv: list[str] | None = None) -> int:
     from .audit_explain import register_explain_subcommand
     register_explain_subcommand(sub)
 
+    # M14：审计时间窗切片（实现见 audit_slice.py）
+    from .audit_slice import register_slice_subcommand
+    register_slice_subcommand(sub)
+
     args = parser.parse_args(argv)
     if args.command == "query":
         # M9：query 子命令实现在 audit_query.py，这里只负责挂载
@@ -237,6 +241,10 @@ def main(argv: list[str] | None = None) -> int:
         # M11：explain 子命令实现在 audit_explain.py，这里只负责挂载
         from .audit_explain import cmd_explain
         return cmd_explain(args)
+    if args.command == "slice":
+        # M14：slice 子命令实现在 audit_slice.py，这里只负责挂载
+        from .audit_slice import cmd_slice
+        return cmd_slice(args)
     handlers = {"export": cmd_export, "anchor": cmd_anchor, "verify": cmd_verify}
     return handlers[args.command](args)
 
