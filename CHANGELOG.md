@@ -3,6 +3,14 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循语义化版本。本项目只记录**已通过门禁**的变更。
 
+## [0.12.3] - 2026-12-22
+
+文档/流程对齐：在 ROADMAP「每次执行的工作规范」新增第 0 步「同步基线」——
+每轮开始前先对 `/workspace/wardrail` 执行 `git pull --rebase origin main`，
+不存在则从 `https://github.com/Pine1024/wardrail.git` 克隆；拉取失败则退出本轮，
+禁止在空目录上凭空新建项目。同时明确推送节奏：每日任务只 `git commit` 不推送，
+每周任务收尾后统一 `git push origin main`。**不改任何运行时代码。**
+
 ## [0.12.2] - 2026-11-23
 
 CI 门禁一致性修复：`.github/workflows/ci.yml` 的单测步骤此前只跑

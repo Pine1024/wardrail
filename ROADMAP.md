@@ -55,6 +55,22 @@ wardrail 是 **AI agent 的治理层**，不是 agent 框架、不是执行沙�
 
 单次执行**最多推进 1–2 项**，按下面六步走完，不允许"只写代码不跑门禁"。
 
+0. **同步基线（前置，必须做）**：每轮开始前先把工作区对齐到远端，禁止在陈旧或空的
+   本地目录上开工。沙箱是易失的，`/workspace/wardrail` 可能不存在，因此先执行：
+
+   ```bash
+   # 每轮开始前：确保拿到最新代码（无凭据时用公开只读 URL）
+   if [ -d /workspace/wardrail/.git ]; then
+     cd /workspace/wardrail && git stash -u -q 2>/dev/null || true
+     git pull --rebase origin main
+   else
+     git clone https://github.com/Pine1024/wardrail.git /workspace/wardrail
+   fi
+   ```
+
+   拉取失败（无网络、仓库不可达、本地有无法自动合并的冲突）时**不得继续施工**，
+   在汇报里写明原因并退出本轮，不得在空目录上凭空新建项目。
+
 1. **选题**：从「里程碑」里取第一个未勾选项。若该项连续 2 次尝试失败，
    在文末 `[!]` 区记录原因与已尝试的方案，然后跳到下一项。
 2. **写代码**：只实现该项验收标准要求的内容，不顺手扩功能、不提前做下一项。
@@ -73,8 +89,14 @@ wardrail 是 **AI agent 的治理层**，不是 agent 框架、不是执行沙�
 6. **收尾**：更新本文件勾选 → 追加 `CHANGELOG.md` 条目 → 在 `/workspace`
    重新打包 `wardrail-repo-skeleton.zip` 并同步到 `/workspace/deliverables/`。
 
+**推送节奏（与调度挂钩）**：
+
+- **每日任务**：只做本地提交，**不推送**到 GitHub（`git commit` 即可，禁止 `git push`）。
+- **每周任务**：在本轮收尾后统一推送一次到 `origin main`（`git push origin main`）。
+
 如果某项涉及发布到 GitHub：先查 `git remote -v` 与 `gh auth status`，
 两者任一不可用就**跳过发布**，并在汇报里明确写出"已跳过及原因"，不得静默跳过。
+发布失败按约束**只尝试 1 次**，不得重试循环。
 
 ---
 
