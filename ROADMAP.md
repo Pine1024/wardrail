@@ -419,6 +419,38 @@ policytest 用例集的职责：改版前后各跑一遍即知）；报告不解
 
 ---
 
+### M14 —— 审计时间窗切片 CLI（`audit slice`）⬜
+
+- [ ] **把审计链按 `--from` / `--to` 时间窗切出子链，重新从 genesis 链接成可独立校验的片段，并输出该片段 head 锚点**
+
+为什么现在做：审计 JSONL 是只追加的，跑久了越来越大。要给审计员/季度归档
+**只交一段时间窗内的记录**时，现状只能整份导出（`audit export` 无时间过滤），
+把无关时段也一并交出去。`audit query` 能按天过滤，但输出的是**原链的散记录**
+（`prev`/`hash` 指向原链），不能脱离原链独立校验——它证明不了"这一段本身是
+连续的、没被抽条"。切片需要一段**自洽、可从 genesis 重算校验**的子链。纯 stdlib。
+
+验收标准：
+
+| 验收点 | 证据 |
+|---|---|
+| `--from`/`--to` 时间窗（UTC ISO 时间，含边界）内的记录被抽出，**seq 重编号为 1..N 且 prev 从 GENESIS 起重新链接**，`hash` 用 `_digest` 逐条重算 | `gateway/tests/test_audit_slice.py::test_slice_relinks_from_genesis` |
+| 切片输出可被 `audit verify --file slice.jsonl --anchor slice-anchor.json` **独立校验通过**（不依赖原链） | `::test_slice_verifies_standalone` |
+| 时间窗为空（无记录命中）时输出空 JSONL 并给出明确提示，退出码 0（不是错误） | `::test_empty_window_yields_empty_slice` |
+| 原链本身已损坏（就地篡改）时**拒绝切片**（退出码 3），不得对坏链切片 | `::test_refuses_to_slice_broken_chain` |
+| `--from`/`--to` 格式非法（非 ISO / from>to）一次报全，退出码 2；缺 `--to` 视为"到最新" | `::test_bad_window_is_input_error`、`::test_open_ended_to_slice` |
+| 切片锚定文件含 `kind=wardrail-audit-anchor`、`count` 与窗口内记录数一致、`head` 与切片尾条 hash 一致 | `::test_slice_anchor_matches_tail` |
+| 同输入同参数输出逐字节一致 | `::test_slice_is_deterministic_bytes` |
+| 统一入口 `python3 -m gateway audit slice` 可达 | `::test_gateway_entry_dispatches_audit_slice` |
+
+边界：**只做时间窗切片**——按 `--from`/`--to` 过滤；不做按 actor/规则等其它维度的
+切片（那是 `audit query` 的职责，且那些维度的"窗口"语义未定义）；切片输出里
+**保留原记录的 `ts`/`event`/`payload`，只重写 `seq`/`prev`/`hash` 使其自洽**；
+切片锚点仅声明"这个片段从 genesis 重算是完整的"，**不改变**原链锚定的语义（原链
+抗重算仍靠运维把 anchor 同步到独立存储，M4 边界不变）；不做跨片段的整体连续性证明
+（相邻两片能否拼回原链不在本项范围）。
+
+---
+
 ## 失败与搁置记录
 
 | 项 | 尝试次数 | 原因 | 已尝试 | 结论 |
