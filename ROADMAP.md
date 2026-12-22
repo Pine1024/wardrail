@@ -451,6 +451,160 @@ policytest 用例集的职责：改版前后各跑一遍即知）；报告不解
 
 ---
 
+### M15 —— 审批台账 CLI（`audit approvals`）⬜
+
+- [ ] **从审计链聚合审批事件成一张台账：每张票据从 `approval_requested` 到裁决（granted/denied/consumed/failed）的完整闭环，可按 actor / 票据 / 状态查**
+
+为什么现在做：审计链里有 `approval_requested`/`approval_granted`/`approval_signed`/
+`approval_denied`/`approval_consumed`/`approval_failed` 多种事件，但它们散落在
+JSONL 里，要看"某张票到底被谁批了、有没有消费、有没有过期"只能手动 grep。
+`audit query` 按单维度过滤，`audit explain` 只看单条裁决——**没有一张按票据聚合
+的审批台账**。这是复核"人工审批环节"最常用的视角。纯 stdlib。
+
+验收标准：
+
+| 验收点 | 证据 |
+|---|---|
+| 同一票据的事件聚合为一条台账记录：ticket / actor / tool / 发起时间 / 结果状态 | `gateway/tests/test_audit_approvals.py::test_groups_events_by_ticket` |
+| 状态判定：requested+granted+consumed→`consumed`；requested+denied→`denied`；仅 requested→`pending`；出现 `approval_failed`→`failed` | `::test_status_transitions` |
+| 可按 `--actor` / `--ticket` / `--status` 过滤（非法枚举/空值一次报全，退出码 2） | `::test_filters_and_validation` |
+| 坏链拒绝出报告（退出码 3）——与 query/report/explain 同一原则 | `::test_refuses_broken_chain` |
+| 输出为确定性 JSON（按 ticket 排序），同输入同参数逐字节一致 | `::test_deterministic_json` |
+| 统一入口 `python3 -m gateway audit approvals` 可达 | `::test_gateway_entry_dispatches` |
+
+边界：只从**审计链已有事件**聚合，不新增运行时事件、不接入审批服务实时状态；
+状态判定基于事件类型的出现顺序与集合（不重算票据 TTL，过期与否以审计里
+是否出现对应事件为准）；不做跨 actor 的审批效率统计（那是 `audit report` 的范畴）。
+
+---
+
+### M16 —— 策略生效矩阵 CLI（`policy matrix`）⬜
+
+- [ ] **对「actor × 工具」的笛卡尔积跑一遍引擎裁决，输出每个组合的生效规则 / 效果 / 风险级——策略评审与改版前的快照**
+
+为什么现在做：改策略前想知道"这次改动到底影响哪些 actor × 工具组合"，现状只能
+靠 `policytest` 用例集或手写请求来试。`policy diff` 只报**文本差异**，不报
+**行为影响面**。matrix 用引擎对全组合做一次确定性求值，给出一张**可 diff 的
+行为快照**（配合 `policy diff` 用）。纯 stdlib。
+
+验收标准：
+
+| 验收点 | 证据 |
+|---|---|
+| 输入 actors 列表 + tools 列表，逐个组合走 `DecisionEngine.decide`（不执行副作用），输出 effect/rule_id/risk | `gateway/tests/test_policy_matrix.py::test_matrix_matches_engine_decisions` |
+| 输出含每组 actor 解析到的策略版本与 `policy_hash`（多版本灰度时各不相同） | `::test_records_policy_version_per_actor` |
+| 确定性：相同输入输出逐字节一致；矩阵按 (actor, tool) 排序 | `::test_deterministic_bytes` |
+| `--out` 写文件不重复输出 stdout；输入错误（未知 actor/工具字段非法）退出码 2 | `::test_cli_out_and_input_error` |
+| 与 `policy diff` 组合用法文档化：两次 matrix 结果可肉眼/工具 diff | `::test_matrix_snapshot_diffable` |
+| 统一入口 `python3 -m gateway policy matrix` 可达 | `::test_gateway_entry_dispatches` |
+
+边界：只做**静态全组合求值**——不带真实参数（用每个工具的"最小合法参数"或空参，
+按引擎默认路径）；不产生审批票据、不写审计链（只读求值）；
+不做"影响面评分"，只给事实数据；不做性能基准。
+
+---
+
+### M17 —— 锚定比对 CLI（`audit anchor-diff`）⬜
+
+- [ ] **比对两份锚定文件，检出异常重算痕迹（head 相同但 count 不同 / count 相同 head 却变 / 无共有窗口等）**
+
+为什么现在做：M4 的锚定是"某时刻 head=X 的纸条"。运维会把锚定文件定期存档；
+要判断"链是否被悄悄重算过"，把**前后两份锚定**放在一起比对是最直接的证据。
+现状只有 `audit verify`（单份锚定 vs 当前文件），**没有"两份锚定互相对照"**。纯 stdlib。
+
+验收标准：
+
+| 验收点 | 证据 |
+|---|---|
+| `--older a.json --newer b.json`：仅比锚定文件本身（不再重算审计文件），输出关系判定 | `gateway/tests/test_audit_anchor_diff.py::test_compares_two_anchors` |
+| 分类：`ok`（newer.count ≥ older.count 且非异常） / `rewritten`（older.head 在 newer 链里不可达或 count 倒退） / `diverged`（同 count 不同 head） | `::test_classifies_ok_rewritten_diverged` |
+| 任一份锚定格式非法（kind/version 不对、字段缺失）一次报全，退出码 2 | `::test_invalid_anchor_format` |
+| 结论确定性输出（含两份锚定各自的 head/count/ts 摘要） | `::test_deterministic_output` |
+| 与 `audit verify` 的边界写清：anchor-diff 只看锚定之间的关系，不读取审计数据 | `::test_no_audit_file_required` |
+| 统一入口 `python3 -m gateway audit anchor-diff` 可达 | `::test_gateway_entry_dispatches` |
+
+边界：**只比对锚定文件**（两份 head/count/ts），不读取/不重算审计记录；
+不证明"哪一个是真的"（锚定文件的可信性仍由存放位置决定，M4 边界不变）；
+只做三方判定，不做"重建链"。
+
+---
+
+### M18 —— 策略静态检查 CLI（`policy lint`）⬜
+
+- [ ] **对单份策略做静态体检：不可达规则、互相遮蔽、过宽 allow、缺 default_effect、配额与风险上限不一致等**
+
+为什么现在做：策略 JSON 校验（`PolicySet.load`）只保证**语法/结构合法**，
+不保证**语义没坑**：比如一条永远轮不到的规则、一条 `*` 全通配的 allow、
+超过 `risk_ceiling` 的规则永远是死代码。改策略时这些很难肉眼发现。纯 stdlib。
+
+验收标准：
+
+| 验收点 | 证据 |
+|---|---|
+| 检测「不可达规则」：被更早的规则在同 tool 同参数条件下永久遮蔽的规则 | `gateway/tests/test_policy_lint.py::test_detects_unreachable_rule` |
+| 检测「过宽 allow」：`tool="*"` 或参数全通配的 allow 规则给出 warning | `::test_flags_overbroad_allow` |
+| 检测「风险上限冲突」：规则要求 allow 但声明的 risk 等级 > `risk_ceiling` | `::test_flags_risk_ceiling_conflict` |
+| 输出按规则 id 排序的 JSON 列表（severity/rule_id/message），确定性；无问题输出空列表 + 退出码 0 | `::test_deterministic_and_clean_exit` |
+| 非法策略（结构错）走既有 `PolicyError` 报全，退出码 2 | `::test_invalid_policy_reports_all_errors` |
+| 统一入口 `python3 -m gateway policy lint` 可达 | `::test_gateway_entry_dispatches` |
+
+边界：**仅静态分析**，不改策略、不阻断加载；lint 是建议而非强制（warning 不
+影响引擎行为）；不实现"自动修复"；分析规则集合时只对**结构相同签名**做遮蔽
+判定，不做通用定理证明。
+
+---
+
+### M19 —— 审批积压 / 超时报告 CLI（`audit overdue`）⬜
+
+- [ ] **从审计链找出「已发起但既未 granted 也未 denied」超过给定阈值的票据，列成超时审批清单**
+
+为什么现在做：审批是"一次性、会过期"的，但**谁在什么时候发起的、已经挂多久了**
+需要一张清单——值班/审计场景要快速看到"有没有长期没人处理的待审票"。
+`audit query --event approval_requested` 只给原始事件，不给"已过多久"。纯 stdlib。
+
+验收标准：
+
+| 验收点 | 证据 |
+|---|---|
+| 识别 `approval_requested` 且其后无 granted/denied/consumed 的票据 = 挂起 | `gateway/tests/test_audit_overdue.py::test_identifies_pending_tickets` |
+| 超时判定：当前时间 - 发起时间 > `--older-than` 阈值（如 1h/24h），输出超时清单 | `::test_threshold_filters_by_age` |
+| 可按 `--actor` 过滤；非法阈值一次报全（退出码 2） | `::test_actor_filter_and_validation` |
+| 坏链拒绝（退出码 3）；确定性输出（按发起时间/票据排序） | `::test_refuses_broken_chain_and_deterministic` |
+| 时间基准可注入（`--now`），便于测试与重放 | `::test_now_injection` |
+| 统一入口 `python3 -m gateway audit overdue` 可达 | `::test_gateway_entry_dispatches` |
+
+边界：只读审计链，**不改变票据状态**（超时报告≠自动拒绝/自动过期）；
+不重算 TTL（票据真实过期仍以 store 为准）；"当前时间"默认取系统 UTC，可用
+`--now` 注入；不做告警推送（那是运维编排的职责）。
+
+---
+
+### M20 —— 部署自检 CLI（`wardrail selfcheck`）⬜
+
+- [ ] **一条命令检查部署是否满足威胁模型前提：审计文件 / 锚定目录是否分离、策略可读、目录权限、是否带默认策略**
+
+为什么现在做：`docs/THREAT-MODEL.md` 列了 5 条**部署假设**（审计文件在 agent
+无写权限的位置、锚定存独立存储、策略走 code review 等）。这些现在只在文档里，
+**没有可执行的自检**。把假设变成一条可跑的命令（输出 PASS/WARN/FAIL 清单），
+让接入方自证合规。纯 stdlib（用 `os.stat` / 权限位判断）。
+
+验收标准：
+
+| 验收点 | 证据 |
+|---|---|
+| 检查项：审计文件存在且不在 workspace 内 / 锚定目录与审计目录不同 / 策略文件可读且当前生效版本的 hash 可打印 / 审计文件可写（append） | `gateway/tests/test_selfcheck.py::test_checks_expected_conditions` |
+| 每项输出 `PASS`/`WARN`/`FAIL` + 一句原因，整体结论：有 FAIL 则退出码 3，仅 WARN 退出码 0（或不失败） | `::test_status_and_exit_codes` |
+| 与 `audit verify`/`audit anchor` 协同：能对当前审计链做一次 verify（头链完好性） | `::test_runs_audit_chain_verification` |
+| 不修改任何文件（纯只读检查） | `::test_is_read_only` |
+| 输出确定性（按检查项名排序）；`--json` 输出结构化 | `::test_deterministic_and_json_mode` |
+| 统一入口 `python3 -m gateway selfcheck`（或 `python3 -m wardrail`）可达 | `::test_gateway_entry_dispatches` |
+
+边界：只做**环境事实检查**，不做修复（不创建/不移动/不改权限——检测到问题就
+报告，处置留给部署方）；不做"安全评分"夸大成"已合规"；不联网、不读系统内核
+隔离状态（不是 OS 级检测）。
+
+---
+
 ## 失败与搁置记录
 
 | 项 | 尝试次数 | 原因 | 已尝试 | 结论 |
